@@ -17,7 +17,18 @@ async function setUp() {
     sdk: {
       threads: {
         get: async ({ threadId }: { threadId: string }) =>
-          makeThreadResponse({ id: threadId, projectId: "proj_a" }),
+          makeThreadResponse({
+            id: threadId,
+            projectId: "proj_a",
+            providerId: "claude-code",
+          }),
+        defaultExecutionOptions: async () => ({
+          model: "claude-opus-5-5",
+          reasoningLevel: "high",
+          permissionMode: "auto",
+          serviceTier: "default",
+          source: "client/thread/start",
+        }),
         getPluginMetadata: async ({ threadId }: { threadId: string }) =>
           metadata.get(threadId) ?? null,
         updatePluginMetadata: async ({
@@ -50,13 +61,18 @@ async function settingsFor(
   return JSON.parse(result.stdout ?? "");
 }
 
-test("settings start at the plugin defaults for all projects", async () => {
+test("a fresh install has delegation off and profiles that use the thread's own model", async () => {
   const harness = await setUp();
   const view = await settingsFor(harness, { threadId: "thr_1" });
   assert.equal(view.projectId, "proj_a");
-  assert.equal(view.values.provider, "codex");
-  assert.equal(view.values.model, "gpt-6.2-sol");
-  assert.equal(view.values.reasoning, "medium");
+  assert.equal(view.values.delegation, "off");
+  assert.equal(view.values.model, "");
+  assert.deepEqual(view.profiles.implement, {
+    provider: "claude-code",
+    model: "claude-opus-5-5",
+    reasoning: "high",
+    sameAsThread: true,
+  });
   assert.equal(view.values.passes, 5);
   assert.equal(view.values.land, "none");
   assert.equal(view.sources.passes, "global");
@@ -110,7 +126,7 @@ test("changing the value for all projects and removing it restores the default",
     {},
   );
   assert.equal(result.exitCode, 0, result.stderr);
-  assert.equal((await settingsFor(harness, {})).values.model, "gpt-6.2-sol");
+  assert.equal((await settingsFor(harness, {})).values.model, "");
   await harness.lifecycle.dispose();
 });
 
@@ -179,6 +195,13 @@ function context(overrides: {
 
 test("top-level threads are asked to delegate; implementer threads and side chats are not", async () => {
   const harness = await setUp();
+  const fresh = await harness.behavior.resolveAgentConfiguration(context({}));
+  assert.equal(fresh?.instructions ?? null, null, "off until the user turns it on");
+  const result = await harness.behavior.runCli(
+    ["set", "delegation", "prefer", "--level", "global"],
+    {},
+  );
+  assert.equal(result.exitCode, 0, result.stderr);
   const top = await harness.behavior.resolveAgentConfiguration(context({}));
   assert.match(top?.instructions ?? "", /Delegation policy \(Delegate plugin, prefer\)/);
   assert.deepEqual(top?.skills, ["delegate"]);

@@ -11,16 +11,18 @@ You are the supervisor. Child threads do the work; you plan, brief, review, deci
 
 Before planning, run `bb delegate settings --json` from this thread. Its `values` are the saved settings for this run: the user's values for this thread, then for this project, then for all projects. Values in the user's request, in plain words or as `key=value`, take precedence over them.
 
+Its `profiles` give the provider, model and reasoning level to spawn each role with (`implement`, `investigate`, `review`). A profile with no saved values uses this thread's own provider and model, and is marked `sameAsThread`. Use `profiles` rather than the raw profile values, which are empty in that case. In a request, a profile value of `same` (for example `provider=same model=same`) means this thread's own for that run.
+
 | Setting | Meaning |
 | --- | --- |
-| `provider`, `model`, `reasoning` | Implementer profile |
+| `provider`, `model`, `reasoning` | Implementer profile (empty: this thread's own) |
 | `passes` | Most fix passes (or follow-up rounds for an investigation) per task before you stop and ask the user |
 | `land` | What to do with accepted implementation work: `none` (leave the branch), `ff` (fast-forward the base branch), or `pr` (push and open a pull request) |
 | `split` | `auto` lets you divide the work into several tasks; `off` keeps it as one task |
 | `parallel` | Most child threads (implementers, investigators and reviewers together) running at once |
-| `investigateProvider`, `investigateModel`, `investigateReasoning` | Investigator profile |
+| `investigateProvider`, `investigateModel`, `investigateReasoning` | Investigator profile (empty: this thread's own) |
 | `review` | Independent review of implementation work: `auto` (when you judge the change risky), `supervisor` (never; you review alone), `independent` (every implementation task) |
-| `reviewProvider`, `reviewModel`, `reviewReasoning` | Independent reviewer profile |
+| `reviewProvider`, `reviewModel`, `reviewReasoning` | Independent reviewer profile (empty: this thread's own) |
 | `delegation` | The delegation policy for this thread (`off`, `prefer`, `strict`); it shapes when you delegate, not how |
 
 Three settings exist only in the request:
@@ -33,7 +35,7 @@ Three settings exist only in the request:
 
 If the request names a different provider, model or reasoning level, check it exists with `bb provider models <provider> --json` before spawning. Do not guess model IDs or substitute a different model; if a profile's provider or model is unavailable, stop and ask rather than use another.
 
-If the user asks you to change a saved setting ("use Claude for this project from now on"), use `bb delegate set <key> <value> --level thread|project|global`, or `bb delegate unset <key> --level ...` to go back to the level below. Change saved settings only when asked; a value given for one run belongs in that run only.
+If the user asks you to change a saved setting ("use Claude for this project from now on"), use `bb delegate set <key> <value> --level thread|project|global`, or `bb delegate unset <key> --level ...` to go back to the level below. Set a profile value to `same` to use the supervisor thread's own. Change saved settings only when asked; a value given for one run belongs in that run only.
 
 Invoking this skill authorises spawning child threads and worktrees, sending them messages, and committing on their worktree branches. It does not authorise landing work: do that only when `land` is `ff` or `pr`.
 
@@ -106,7 +108,7 @@ A new worktree starts from committed history, so it cannot see uncommitted chang
 - If the task concerns uncommitted work (for example "why does my current change fail?"), run an investigation in the current environment instead of a worktree, with `--environment "$BB_ENVIRONMENT_ID"` in place of `--new-environment worktree`, and tell the investigator not to change any files.
 - If an implementation depends on uncommitted changes, stop and ask the user to commit them, or to confirm that the task should start without them.
 
-Spawn the child with the profile for its kind (implementer: `provider`, `model`, `reasoning`; investigator: the `investigate…` settings). Both kinds get their own worktree, so an investigation's experiments never touch the user's checkout:
+Spawn the child with the profile for its kind from `profiles` (`implement` or `investigate`). Both kinds get their own worktree, so an investigation's experiments never touch the user's checkout:
 
 ```sh
 bb thread spawn --json \
@@ -151,7 +153,7 @@ Write a review brief to `$BB_THREAD_STORAGE/delegate/<task>/review-brief.md` con
 bb thread spawn --json \
   --environment <environmentId> \
   --parent-self --parent-notifications auto \
-  --provider <reviewProvider> --model <reviewModel> --reasoning-level <reviewReasoning> \
+  --provider <review provider> --model <review model> --reasoning-level <review reasoning> \
   --title "Review: <short task title>" \
   --prompt-file "$BB_THREAD_STORAGE/delegate/<task>/review-brief.md"
 ```

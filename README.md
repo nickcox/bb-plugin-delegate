@@ -6,7 +6,7 @@ A bb plugin for supervised delegation. A supervisor thread hands a coding task t
 
 - **The `delegate` skill** (`skills/delegate/SKILL.md`), available as `/delegate` in every thread. It describes the supervisor's procedure: where the task comes from, briefing, spawning, review, fix passes, stop conditions, landing and reporting.
 - **Two kinds of task.** Implementation produces commits on a worktree branch; investigation produces a report and never changes the project. The supervisor chooses the kind unless the request names it with `kind=implement` or `kind=investigate`.
-- **Saved settings**, at three levels; a value set for a thread takes precedence over one set for its project, which takes precedence over the value for all projects:
+- **Saved settings**, at three levels (a fresh install has delegation off and every profile empty, meaning the supervisor thread's own provider and model); a value set for a thread takes precedence over one set for its project, which takes precedence over the value for all projects:
   - the delegation policy (`delegation`: `off`, `prefer`, `strict`)
   - the implementer profile (`provider`, `model`, `reasoning`), the most fix passes (`passes`), what to do with accepted work (`land`) and whether to divide work into several tasks (`split`), and the most child threads running at once (`parallel`, default 4)
   - the investigator profile (`investigateProvider`, `investigateModel`, `investigateReasoning`)

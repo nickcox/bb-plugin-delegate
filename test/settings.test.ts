@@ -7,15 +7,31 @@ import {
   buildDelegateMessage,
   checkDelegateRequest,
   delegationInstructions,
+  describeProfile,
   parseSettingValue,
   readOverrides,
   resolveSettings,
   summariseSettings,
 } from "../settings.ts";
 
+/** Values like a user's own, with every profile chosen. */
+const CONFIGURED = {
+  ...DEFAULT_SETTINGS,
+  delegation: "prefer" as const,
+  provider: "codex",
+  model: "gpt-6.2-sol",
+  reasoning: "medium",
+  investigateProvider: "codex",
+  investigateModel: "gpt-6.2-astra",
+  investigateReasoning: "high",
+  reviewProvider: "claude-code",
+  reviewModel: "claude-opus-5-5",
+  reviewReasoning: "high",
+};
+
 test("a thread value beats a project value, which beats the value for all projects", () => {
   const resolved = resolveSettings({
-    global: DEFAULT_SETTINGS,
+    global: CONFIGURED,
     project: { passes: 3, land: "pr" },
     thread: { passes: 2 },
   });
@@ -29,7 +45,7 @@ test("a thread value beats a project value, which beats the value for all projec
 
 test("stored overrides keep valid values and drop invalid ones", () => {
   assert.deepEqual(
-    readOverrides({ passes: 99, land: "pr", model: "", extra: true }),
+    readOverrides({ passes: 99, land: "pr", model: 12, extra: true }),
     { land: "pr" },
   );
   assert.deepEqual(readOverrides(null), {});
@@ -63,18 +79,18 @@ test("CLI values are checked against each setting's rules", () => {
 test("the delegate button sends only the values that differ for this run", () => {
   assert.equal(
     buildDelegateArguments(
-      DEFAULT_SETTINGS,
+      CONFIGURED,
       { passes: 3, land: "none", model: "gpt-6.2-sol" },
       "  add retry to sync  ",
     ),
     "passes=3 add retry to sync",
   );
-  assert.equal(buildDelegateArguments(DEFAULT_SETTINGS, {}, ""), "");
+  assert.equal(buildDelegateArguments(CONFIGURED, {}, ""), "");
 });
 
 test("the summary names the implementer, passes and landing", () => {
   assert.equal(
-    summariseSettings({ ...DEFAULT_SETTINGS, passes: 1 }),
+    summariseSettings({ ...CONFIGURED, passes: 1 }),
     "codex/gpt-6.2-sol · medium · 1 pass · land none",
   );
 });
@@ -157,7 +173,7 @@ test("a chosen kind is named in the request; auto leaves the choice to the super
 
 test("investigation and review have their own defaults", () => {
   const resolved = resolveSettings({
-    global: DEFAULT_SETTINGS,
+    global: CONFIGURED,
     project: { investigateReasoning: "xhigh" },
     thread: { review: "independent" },
   });
@@ -181,7 +197,23 @@ test("at most four child threads run at once unless changed, within 1 to 10", ()
   assert.deepEqual(parseSettingValue("parallel", "2"), { ok: true, value: { parallel: 2 } });
   assert.equal(parseSettingValue("parallel", "0").ok, false);
   assert.equal(parseSettingValue("parallel", "11").ok, false);
-  const resolved = resolveSettings({ global: DEFAULT_SETTINGS, project: { parallel: 2 }, thread: {} });
+  const resolved = resolveSettings({ global: CONFIGURED, project: { parallel: 2 }, thread: {} });
   assert.equal(resolved.values.parallel, 2);
   assert.equal(resolved.sources.parallel, "project");
+});
+
+test("a fresh install delegates nothing by default and every profile uses the supervisor's own model", () => {
+  assert.equal(DEFAULT_SETTINGS.delegation, "off");
+  assert.equal(describeProfile(DEFAULT_SETTINGS, "implement"), "same as this thread");
+  assert.equal(describeProfile(DEFAULT_SETTINGS, "review"), "same as this thread");
+  assert.equal(describeProfile(CONFIGURED, "investigate"), "codex/gpt-6.2-astra · high");
+  assert.deepEqual(parseSettingValue("model", "same"), { ok: true, value: { model: "" } });
+  assert.equal(parseSettingValue("land", "same").ok, false);
+});
+
+test("choosing the thread's own model for one run is sent as same", () => {
+  assert.equal(
+    buildDelegateArguments(CONFIGURED, { provider: "", model: "", reasoning: "" }, ""),
+    "provider=same model=same reasoning=same",
+  );
 });

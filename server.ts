@@ -18,7 +18,10 @@ import {
   DELEGATION_VALUES,
   LAND_VALUES,
   REVIEW_VALUES,
+  PROFILE_KEYS,
   delegationInstructions,
+  isSameAsThread,
+  type ProfileRole,
   LEVEL_LABELS,
   SETTING_KEYS,
   SPLIT_VALUES,
@@ -43,6 +46,13 @@ const targetSchema = z.object({
   projectId: z.string().min(1).optional(),
 });
 
+const profileViewSchema = z.object({
+  provider: z.string(),
+  model: z.string(),
+  reasoning: z.string(),
+  /** True when the profile uses the thread's own provider and model. */
+  sameAsThread: z.boolean(),
+});
 const settingsViewSchema = z.object({
   projectId: z.string().nullable(),
   threadId: z.string().nullable(),
@@ -54,6 +64,17 @@ const settingsViewSchema = z.object({
     thread: overridesSchema,
   }),
   summary: z.string(),
+  /**
+   * The provider, model and reasoning each role uses, with empty profiles
+   * filled in from the thread. Null when no thread is known.
+   */
+  profiles: z
+    .object({
+      implement: profileViewSchema,
+      investigate: profileViewSchema,
+      review: profileViewSchema,
+    })
+    .nullable(),
 });
 export type SettingsView = z.infer<typeof settingsViewSchema>;
 
@@ -92,6 +113,9 @@ type Target = { threadId?: string; projectId?: string };
 
 export default async function plugin(bb: BbPluginApi) {
   type NameKey =
+    | "provider"
+    | "model"
+    | "reasoning"
     | "investigateProvider"
     | "investigateModel"
     | "investigateReasoning"
@@ -101,6 +125,7 @@ export default async function plugin(bb: BbPluginApi) {
   const nameSetting = (key: NameKey, label: string) => ({
     type: "string" as const,
     label,
+    description: "Leave empty to use the supervisor thread's own.",
     default: DEFAULT_SETTINGS[key],
     experimental_schema: settingsSchema.shape[key],
   });
@@ -120,18 +145,21 @@ export default async function plugin(bb: BbPluginApi) {
     provider: {
       type: "string",
       label: "Implementer provider",
+      description: "Leave empty to use the supervisor thread's own.",
       default: DEFAULT_SETTINGS.provider,
       experimental_schema: settingsSchema.shape.provider,
     },
     model: {
       type: "string",
       label: "Implementer model",
+      description: "Leave empty to use the supervisor thread's own.",
       default: DEFAULT_SETTINGS.model,
       experimental_schema: settingsSchema.shape.model,
     },
     reasoning: {
       type: "string",
       label: "Implementer reasoning level",
+      description: "Leave empty to use the supervisor thread's own.",
       default: DEFAULT_SETTINGS.reasoning,
       experimental_schema: settingsSchema.shape.reasoning,
     },
@@ -240,6 +268,47 @@ export default async function plugin(bb: BbPluginApi) {
     return { threadId, projectId };
   }
 
+  /** Fill empty profiles from the thread's own provider, model and reasoning. */
+  async function resolveProfiles(
+    threadId: string | null,
+    values: DelegateSettings,
+  ): Promise<SettingsView["profiles"]> {
+    if (threadId === null) return null;
+    let own: { provider: string; model: string; reasoning: string } | null = null;
+    const ownProfile = async () => {
+      if (own === null) {
+        const [thread, options] = await Promise.all([
+          bb.sdk.threads.get({ threadId }),
+          bb.sdk.threads.defaultExecutionOptions({ threadId }),
+        ]);
+        own = {
+          provider: thread.providerId,
+          model: options?.model ?? "",
+          reasoning: options?.reasoningLevel ?? "",
+        };
+      }
+      return own;
+    };
+    const profile = async (role: ProfileRole) => {
+      const keys = PROFILE_KEYS[role];
+      if (!isSameAsThread(values, role)) {
+        return {
+          provider: values[keys.provider] as string,
+          model: values[keys.model] as string,
+          reasoning:
+            (values[keys.reasoning] as string) || (await ownProfile()).reasoning,
+          sameAsThread: false,
+        };
+      }
+      return { ...(await ownProfile()), sameAsThread: true };
+    };
+    return {
+      implement: await profile("implement"),
+      investigate: await profile("investigate"),
+      review: await profile("review"),
+    };
+  }
+
   async function view(target: Target): Promise<SettingsView> {
     const { threadId, projectId } = await resolveTarget(target);
     const levels = {
@@ -254,6 +323,7 @@ export default async function plugin(bb: BbPluginApi) {
       ...resolved,
       levels,
       summary: summariseSettings(resolved.values),
+      profiles: await resolveProfiles(threadId, resolved.values),
     };
   }
 

@@ -55,44 +55,66 @@ export const MIN_PARALLEL = 1;
 export const MAX_PARALLEL = 10;
 
 const nameSchema = z.string().trim().min(1).max(120);
+/** A profile value; empty means "the same as the supervisor thread". */
+const profileSchema = z.union([z.literal(""), nameSchema]);
+/** What the CLI accepts for an empty profile value. */
+export const SAME_AS_THREAD = "same";
 
 export const settingsSchema = z.object({
   delegation: z.enum(DELEGATION_VALUES),
-  provider: nameSchema,
-  model: nameSchema,
-  reasoning: nameSchema,
+  provider: profileSchema,
+  model: profileSchema,
+  reasoning: profileSchema,
   passes: z.number().int().min(MIN_PASSES).max(MAX_PASSES),
   land: z.enum(LAND_VALUES),
   split: z.enum(SPLIT_VALUES),
   parallel: z.number().int().min(MIN_PARALLEL).max(MAX_PARALLEL),
-  investigateProvider: nameSchema,
-  investigateModel: nameSchema,
-  investigateReasoning: nameSchema,
+  investigateProvider: profileSchema,
+  investigateModel: profileSchema,
+  investigateReasoning: profileSchema,
   review: z.enum(REVIEW_VALUES),
-  reviewProvider: nameSchema,
-  reviewModel: nameSchema,
-  reviewReasoning: nameSchema,
+  reviewProvider: profileSchema,
+  reviewModel: profileSchema,
+  reviewReasoning: profileSchema,
 });
 export type DelegateSettings = z.infer<typeof settingsSchema>;
 
-/** The plugin's defaults for all projects, used until the user changes them. */
+/**
+ * The plugin's defaults for all projects, used until the user changes them.
+ * Delegation is off and every profile uses the supervisor thread's own model,
+ * so installing the plugin changes nothing until the user chooses to.
+ */
 export const DEFAULT_SETTINGS: DelegateSettings = {
-  delegation: "prefer",
-  provider: "codex",
-  model: "gpt-6.2-sol",
-  reasoning: "medium",
+  delegation: "off",
+  provider: "",
+  model: "",
+  reasoning: "",
   passes: 5,
   land: "none",
   split: "auto",
   parallel: 4,
-  investigateProvider: "codex",
-  investigateModel: "gpt-6.2-astra",
-  investigateReasoning: "high",
+  investigateProvider: "",
+  investigateModel: "",
+  investigateReasoning: "",
   review: "auto",
-  reviewProvider: "claude-code",
-  reviewModel: "claude-opus-5-5",
-  reviewReasoning: "high",
+  reviewProvider: "",
+  reviewModel: "",
+  reviewReasoning: "",
 };
+
+/** True when a profile has no values of its own and uses the thread's model. */
+export function isSameAsThread(values: DelegateSettings, role: ProfileRole): boolean {
+  const keys = PROFILE_KEYS[role];
+  return values[keys.provider] === "" || values[keys.model] === "";
+}
+
+/** A profile as text, such as `codex/gpt-6.2-sol · medium`. */
+export function describeProfile(values: DelegateSettings, role: ProfileRole): string {
+  if (isSameAsThread(values, role)) return "same as this thread";
+  const keys = PROFILE_KEYS[role];
+  const reasoning = values[keys.reasoning];
+  return `${values[keys.provider]}/${values[keys.model]}${reasoning === "" ? "" : ` · ${reasoning}`}`;
+}
 
 /** Values set at one level; a missing key means "use the level below". */
 export const overridesSchema = settingsSchema.partial().strict();
@@ -180,8 +202,15 @@ export function parseSettingValue(
   key: SettingKey,
   text: string,
 ): { ok: true; value: Overrides } | { ok: false; error: string } {
+  const isProfileKey = Object.values(PROFILE_KEYS).some((keys) =>
+    (Object.values(keys) as string[]).includes(key),
+  );
   const raw: unknown =
-    key === "passes" || key === "parallel" ? Number(text) : text;
+    key === "passes" || key === "parallel"
+      ? Number(text)
+      : isProfileKey && text === SAME_AS_THREAD
+        ? ""
+        : text;
   const parsed = settingsSchema.shape[key].safeParse(raw);
   if (!parsed.success) {
     return { ok: false, error: describeAllowed(key) };
@@ -204,14 +233,14 @@ export function describeAllowed(key: SettingKey): string {
     case "review":
       return `review must be one of: ${REVIEW_VALUES.join(", ")}`;
     default:
-      return `${key} must be a non-empty name of at most 120 characters`;
+      return `${key} must be a name of at most 120 characters, or "${SAME_AS_THREAD}" to use the supervisor thread's own`;
   }
 }
 
 /** One line such as `codex/gpt-6.2-sol · medium · 5 passes · land none`. */
 export function summariseSettings(values: DelegateSettings): string {
   const passes = values.passes === 1 ? "1 pass" : `${values.passes} passes`;
-  return `${values.provider}/${values.model} · ${values.reasoning} · ${passes} · land ${values.land}`;
+  return `${describeProfile(values, "implement")} · ${passes} · land ${values.land}`;
 }
 
 /** A longer summary covering every role, for tooltips. */
@@ -219,8 +248,8 @@ export function describeSettings(values: DelegateSettings): string {
   return [
     `Implement: ${summariseSettings(values)}`,
     `At most ${values.parallel} running at once; split ${values.split}`,
-    `Investigate: ${values.investigateProvider}/${values.investigateModel} · ${values.investigateReasoning}`,
-    `Review: ${values.review} (independent reviewer ${values.reviewProvider}/${values.reviewModel} · ${values.reviewReasoning})`,
+    `Investigate: ${describeProfile(values, "investigate")}`,
+    `Review: ${values.review} (independent reviewer ${describeProfile(values, "review")})`,
     `Delegation: ${values.delegation}`,
   ].join("\n");
 }
@@ -259,7 +288,7 @@ export function buildDelegateArguments(
   for (const key of SETTING_KEYS) {
     const value = run[key];
     if (value !== undefined && value !== resolved[key]) {
-      parts.push(`${key}=${value}`);
+      parts.push(`${key}=${value === "" ? SAME_AS_THREAD : value}`);
     }
   }
   const trimmedTask = task.trim();

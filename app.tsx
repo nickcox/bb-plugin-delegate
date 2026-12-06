@@ -42,6 +42,7 @@ import {
   TASK_SOURCES,
   buildDelegateArguments,
   describeSettings,
+  isSameAsThread,
   buildDelegateMessage,
   checkDelegateRequest,
   type DelegateRequest,
@@ -297,7 +298,11 @@ function WholeNumberInput({
   );
 }
 
-/** Provider, model and reasoning for one role, edited with bb's picker. */
+/**
+ * Provider, model and reasoning for one role, edited with bb's picker. An
+ * empty profile uses the supervisor thread's own model; choosing a model
+ * starts from the composer's current selection.
+ */
 function ProfilePicker({
   role,
   values,
@@ -307,23 +312,62 @@ function ProfilePicker({
   values: DelegateSettings;
   onChange: (set: Overrides) => void;
 }) {
+  const composer = useComposer();
   const keys = PROFILE_KEYS[role];
+  const set = (provider: string, model: string, reasoning: string) =>
+    onChange({
+      [keys.provider]: provider,
+      [keys.model]: model,
+      [keys.reasoning]: reasoning,
+    } as Overrides);
+
+  if (isSameAsThread(values, role)) {
+    const selection = composer.selection;
+    const canChoose =
+      selection?.providerId !== undefined && selection.model !== undefined;
+    return (
+      <Button
+        variant="ghost"
+        size="sm"
+        className="h-8 px-2 text-sm"
+        disabled={!canChoose}
+        aria-label="Same as this thread; choose a model"
+        onClick={() =>
+          set(
+            selection?.providerId ?? "",
+            selection?.model ?? "",
+            selection?.reasoningLevel ?? "",
+          )
+        }
+      >
+        Same as this thread
+        <Icon name="ChevronDown" className="size-3.5" />
+      </Button>
+    );
+  }
   return (
-    <ProviderModelPicker
-      align="end"
-      value={{
-        providerId: values[keys.provider] as string,
-        model: values[keys.model] as string,
-        reasoningLevel: values[keys.reasoning] as string,
-      }}
-      onChange={(next) =>
-        onChange({
-          [keys.provider]: next.providerId,
-          [keys.model]: next.model,
-          [keys.reasoning]: next.reasoningLevel,
-        } as Overrides)
-      }
-    />
+    <>
+      <ProviderModelPicker
+        align="end"
+        value={{
+          providerId: values[keys.provider] as string,
+          model: values[keys.model] as string,
+          reasoningLevel: values[keys.reasoning] as string,
+        }}
+        onChange={(next) =>
+          set(next.providerId, next.model, next.reasoningLevel)
+        }
+      />
+      <Button
+        variant="ghost"
+        size="sm"
+        className="h-7 px-2 text-xs"
+        aria-label="Use this thread's own model"
+        onClick={() => set("", "", "")}
+      >
+        Same as thread
+      </Button>
+    </>
   );
 }
 
@@ -598,7 +642,7 @@ function DelegateCardRow({
     <ThreadContextCardRow
       icon={ICON}
       label="Delegate"
-      trailing={`${settings.values.model} · ${settings.values.passes}`}
+      trailing={`${settings.profiles?.implement.model || "same model"} · ${settings.values.passes}`}
       title={describeSettings(settings.values)}
       onClick={() => setOpenDialogTarget({ threadId, projectId })}
     />
