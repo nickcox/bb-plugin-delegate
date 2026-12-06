@@ -33,12 +33,19 @@ import {
   MAX_PASSES,
   MIN_PASSES,
   SPLIT_VALUES,
+  DELEGATION_VALUES,
+  KIND_VALUES,
+  PROFILE_KEYS,
+  REVIEW_VALUES,
   TASK_SOURCES,
   buildDelegateArguments,
+  describeSettings,
   buildDelegateMessage,
   checkDelegateRequest,
   type DelegateRequest,
   type DelegateSettings,
+  type ProfileRole,
+  type TaskKind,
   type TaskSource,
   type Level,
   type Overrides,
@@ -57,12 +64,26 @@ import { cn } from "@/lib/utils";
 
 const POPUP_ID = "delegate";
 const ICON = "Bot";
-const IMPLEMENTER_KEYS = ["provider", "model", "reasoning"] as const;
 
 const LAND_LABELS: Record<DelegateSettings["land"], string> = {
   none: "Leave the branch",
   ff: "Fast-forward the base branch",
   pr: "Open a pull request",
+};
+const DELEGATION_LABELS: Record<DelegateSettings["delegation"], string> = {
+  off: "Off",
+  prefer: "Prefer delegating",
+  strict: "Always",
+};
+const REVIEW_LABELS: Record<DelegateSettings["review"], string> = {
+  auto: "When a change is risky",
+  supervisor: "Never",
+  independent: "Every implementation",
+};
+const KIND_LABELS: Record<TaskKind, string> = {
+  auto: "Let the supervisor choose",
+  implement: "Implement",
+  investigate: "Investigate",
 };
 const SPLIT_LABELS: Record<DelegateSettings["split"], string> = {
   auto: "When parts are separate",
@@ -266,82 +287,153 @@ function PassesInput({
   );
 }
 
-type Implementer = Pick<DelegateSettings, "provider" | "model" | "reasoning">;
-
-function ImplementerPicker({
+/** Provider, model and reasoning for one role, edited with bb's picker. */
+function ProfilePicker({
+  role,
   values,
   onChange,
 }: {
-  values: Implementer;
-  onChange: (next: Implementer) => void;
+  role: ProfileRole;
+  values: DelegateSettings;
+  onChange: (set: Overrides) => void;
 }) {
+  const keys = PROFILE_KEYS[role];
   return (
     <ProviderModelPicker
       align="end"
       value={{
-        providerId: values.provider,
-        model: values.model,
-        reasoningLevel: values.reasoning,
+        providerId: values[keys.provider] as string,
+        model: values[keys.model] as string,
+        reasoningLevel: values[keys.reasoning] as string,
       }}
       onChange={(next) =>
         onChange({
-          provider: next.providerId,
-          model: next.model,
-          reasoning: next.reasoningLevel,
-        })
+          [keys.provider]: next.providerId,
+          [keys.model]: next.model,
+          [keys.reasoning]: next.reasoningLevel,
+        } as Overrides)
       }
     />
   );
 }
 
+const profileKeys = (role: ProfileRole): SettingKey[] =>
+  Object.values(PROFILE_KEYS[role]);
+
+export type SettingsSection = "delegation" | "implement" | "investigate" | "review";
+
+const SECTION_TITLES: Record<SettingsSection, string> = {
+  delegation: "Delegation",
+  implement: "Implementation tasks",
+  investigate: "Investigation tasks",
+  review: "Review",
+};
+
 /**
- * The four settings as form fields; `extra` adds a control after each.
- * `className` sets the layout: one divided column by default.
+ * The settings as form fields, in titled sections; `extra` adds a control
+ * after each field. `gridClassName` lays out each section's fields: one
+ * divided column by default.
  */
 function SettingsFields({
   values,
   onChange,
+  sections,
   extra,
-  className = "divide-y divide-border",
+  gridClassName = "divide-y divide-border",
 }: {
   values: DelegateSettings;
   onChange: (set: Overrides) => void;
+  sections: readonly SettingsSection[];
   extra?: (keys: SettingKey[]) => ReactNode;
-  className?: string;
+  gridClassName?: string;
 }) {
+  const fields: Record<SettingsSection, ReactNode> = {
+    delegation: (
+      <Field label="Delegate by default">
+        <Select
+          label="Delegate by default"
+          value={values.delegation}
+          options={DELEGATION_VALUES}
+          labels={DELEGATION_LABELS}
+          onChange={(delegation) => onChange({ delegation })}
+        />
+        {extra?.(["delegation"])}
+      </Field>
+    ),
+    implement: (
+      <>
+        <Field label="Implementer">
+          <ProfilePicker role="implement" values={values} onChange={onChange} />
+          {extra?.(profileKeys("implement"))}
+        </Field>
+        <Field label="Most fix passes">
+          <PassesInput
+            value={values.passes}
+            onChange={(passes) => onChange({ passes })}
+          />
+          {extra?.(["passes"])}
+        </Field>
+        <Field label="Accepted work">
+          <Select
+            label="Accepted work"
+            value={values.land}
+            options={LAND_VALUES}
+            labels={LAND_LABELS}
+            onChange={(land) => onChange({ land })}
+          />
+          {extra?.(["land"])}
+        </Field>
+        <Field label="Divide into tasks">
+          <Select
+            label="Divide into tasks"
+            value={values.split}
+            options={SPLIT_VALUES}
+            labels={SPLIT_LABELS}
+            onChange={(split) => onChange({ split })}
+          />
+          {extra?.(["split"])}
+        </Field>
+      </>
+    ),
+    investigate: (
+      <Field label="Investigator">
+        <ProfilePicker role="investigate" values={values} onChange={onChange} />
+        {extra?.(profileKeys("investigate"))}
+      </Field>
+    ),
+    review: (
+      <>
+        <Field label="Independent review">
+          <Select
+            label="Independent review"
+            value={values.review}
+            options={REVIEW_VALUES}
+            labels={REVIEW_LABELS}
+            onChange={(review) => onChange({ review })}
+          />
+          {extra?.(["review"])}
+        </Field>
+        {values.review === "supervisor" ? null : (
+          <Field label="Reviewer">
+            <ProfilePicker role="review" values={values} onChange={onChange} />
+            {extra?.(profileKeys("review"))}
+          </Field>
+        )}
+      </>
+    ),
+  };
   return (
-    <div className={className}>
-      <Field label="Implementer">
-        <ImplementerPicker values={values} onChange={onChange} />
-        {extra?.([...IMPLEMENTER_KEYS])}
-      </Field>
-      <Field label="Most fix passes">
-        <PassesInput
-          value={values.passes}
-          onChange={(passes) => onChange({ passes })}
-        />
-        {extra?.(["passes"])}
-      </Field>
-      <Field label="Accepted work">
-        <Select
-          label="Accepted work"
-          value={values.land}
-          options={LAND_VALUES}
-          labels={LAND_LABELS}
-          onChange={(land) => onChange({ land })}
-        />
-        {extra?.(["land"])}
-      </Field>
-      <Field label="Divide into tasks">
-        <Select
-          label="Divide into tasks"
-          value={values.split}
-          options={SPLIT_VALUES}
-          labels={SPLIT_LABELS}
-          onChange={(split) => onChange({ split })}
-        />
-        {extra?.(["split"])}
-      </Field>
+    <div className="space-y-2">
+      {sections.map((section) => (
+        <section key={section} aria-label={SECTION_TITLES[section]}>
+          {sections.length > 1 ? (
+            <h3 className="pt-1 text-xs font-medium text-muted-foreground">
+              {SECTION_TITLES[section]}
+            </h3>
+          ) : null}
+          <div className={gridClassName}>{fields[section]}</div>
+        </section>
+      ))}
     </div>
   );
 }
@@ -370,6 +462,7 @@ function LevelSettings({
   return (
     <SettingsFields
       values={{ ...below, ...own }}
+      sections={["delegation", "implement", "investigate", "review"]}
       onChange={(set) => void update(level, { set })}
       extra={(keys) =>
         keys.some((key) => own[key] !== undefined) ? (
@@ -473,7 +566,7 @@ function DelegateCardRow({
       icon={ICON}
       label="Delegate"
       trailing={`${settings.values.model} · ${settings.values.passes}`}
-      title={settings.summary}
+      title={describeSettings(settings.values)}
       onClick={() => setOpenDialogTarget({ threadId, projectId })}
     />
   );
@@ -528,6 +621,13 @@ const SOURCE_LABELS: Record<TaskSource, string> = {
   task: "A bb task",
 };
 
+/** The settings that matter for each kind of task. */
+const POPUP_SECTIONS: Record<TaskKind, readonly SettingsSection[]> = {
+  auto: ["implement", "investigate", "review"],
+  implement: ["implement", "review"],
+  investigate: ["investigate"],
+};
+
 function DelegatePopup() {
   const composer = useComposer();
   const { settings, error } = useDelegateSettings(targetForComposer(composer));
@@ -537,6 +637,7 @@ function DelegatePopup() {
     (source) => !(isNewThread && source === "conversation"),
   );
   const [run, setRun] = useState<Overrides>({});
+  const [kind, setKind] = useState<TaskKind>("auto");
   const [source, setSource] = useState<TaskSource>(
     composer.isEmpty && !isNewThread ? "conversation" : "composer",
   );
@@ -563,6 +664,7 @@ function DelegatePopup() {
     try {
       await sendDelegate(composer, {
         settingsText: buildDelegateArguments(settings.values, run, ""),
+        kind,
         source,
         reference,
         instructions,
@@ -582,6 +684,15 @@ function DelegatePopup() {
         Changes here apply to this run only.
       </p>
       <div className="mt-2 divide-y divide-border">
+        <Field label="Kind">
+          <Select
+            label="Kind"
+            value={kind}
+            options={KIND_VALUES}
+            labels={KIND_LABELS}
+            onChange={setKind}
+          />
+        </Field>
         <Field label="Task">
           <Select
             label="Task"
@@ -623,8 +734,9 @@ function DelegatePopup() {
       <div className="mt-2">
         <SettingsFields
           values={{ ...settings.values, ...run }}
+          sections={POPUP_SECTIONS[kind]}
           onChange={(set) => setRun((current) => ({ ...current, ...set }))}
-          className="grid gap-x-8 @2xl:grid-cols-2"
+          gridClassName="grid gap-x-8 @2xl:grid-cols-2"
         />
       </div>
       {sendError === null ? null : (
@@ -764,6 +876,7 @@ export default definePluginApp((app) => {
         run: ({ composer }) =>
           sendDelegate(composer, {
             settingsText: "",
+            kind: "auto",
             source: composer.isEmpty ? "conversation" : "composer",
             reference: "",
             instructions: "",

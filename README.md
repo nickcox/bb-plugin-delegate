@@ -5,7 +5,13 @@ A bb plugin for supervised delegation. A supervisor thread hands a coding task t
 ## What it adds
 
 - **The `delegate` skill** (`skills/delegate/SKILL.md`), available as `/delegate` in every thread. It describes the supervisor's procedure: where the task comes from, briefing, spawning, review, fix passes, stop conditions, landing and reporting.
-- **Saved settings** for the implementer's provider, model and reasoning level, the most fix passes, what to do with accepted work (`land`) and whether to divide work into several tasks (`split`). They can be set at three levels; a value set for a thread takes precedence over one set for its project, which takes precedence over the value for all projects.
+- **Two kinds of task.** Implementation produces commits on a worktree branch; investigation produces a report and never changes the project. The supervisor chooses the kind unless the request names it with `kind=implement` or `kind=investigate`.
+- **Saved settings**, at three levels; a value set for a thread takes precedence over one set for its project, which takes precedence over the value for all projects:
+  - the delegation policy (`delegation`: `off`, `prefer`, `strict`)
+  - the implementer profile (`provider`, `model`, `reasoning`), the most fix passes (`passes`), what to do with accepted work (`land`) and whether to divide work into several tasks (`split`)
+  - the investigator profile (`investigateProvider`, `investigateModel`, `investigateReasoning`)
+  - independent review (`review`: `auto`, `supervisor`, `independent`) and the reviewer profile (`reviewProvider`, `reviewModel`, `reviewReasoning`)
+- **A delegation policy for top-level threads.** Unless `delegation` is `off`, the plugin adds instructions asking the thread's agent to delegate investigation and implementation with the skill. `prefer` still allows quick reads and trivial edits; `strict` forbids project edits. Child threads and side chats get no policy, so implementers do their own work.
 - **A Delegate row in the thread context card**, showing the model and passes that apply to the thread. Clicking it opens a dialog to change the values for the thread or for its project.
 - **Composer controls:**
   - a Delegate button beside the voice button, which opens a popup to change settings for one run and send
@@ -25,7 +31,7 @@ bb delegate set <key> <value> --level thread|project|global [--thread <id>] [--p
 bb delegate unset <key> --level thread|project|global [--thread <id>] [--project <id>]
 ```
 
-Run from a thread, the commands use that thread and its project. `--project` on its own means the project rather than the calling thread. Keys are `provider`, `model`, `reasoning`, `passes` (1–20), `land` (`none`, `ff`, `pr`) and `split` (`auto`, `off`).
+Run from a thread, the commands use that thread and its project. `--project` on its own means the project rather than the calling thread. Keys are listed under Saved settings above; `passes` takes 1–20.
 
 ## Where values are stored
 
