@@ -6,6 +6,7 @@ import {
   buildDelegateArguments,
   buildDelegateMessage,
   checkDelegateRequest,
+  delegationInstructions,
   parseSettingValue,
   readOverrides,
   resolveSettings,
@@ -80,6 +81,7 @@ test("the summary names the implementer, passes and landing", () => {
 
 const request = {
   settingsText: "",
+  kind: "auto" as const,
   source: "conversation" as const,
   reference: "",
   draft: "",
@@ -140,4 +142,36 @@ test("a request without what its source needs is refused", () => {
   assert.match(checkDelegateRequest({ source: "file", reference: "", draft: "" }) ?? "", /path/);
   assert.match(checkDelegateRequest({ source: "task", reference: "docs/x.md", draft: "" }) ?? "", /DOC-12/);
   assert.equal(checkDelegateRequest({ source: "task", reference: "DOC-12", draft: "" }), null);
+});
+
+test("a chosen kind is named in the request; auto leaves the choice to the supervisor", () => {
+  assert.equal(
+    buildDelegateMessage("/delegate", {
+      ...request,
+      kind: "investigate",
+      settingsText: "investigateModel=gpt-6.2-sol",
+    }).text,
+    "/delegate kind=investigate investigateModel=gpt-6.2-sol task=conversation",
+  );
+});
+
+test("investigation and review have their own defaults", () => {
+  const resolved = resolveSettings({
+    global: DEFAULT_SETTINGS,
+    project: { investigateReasoning: "xhigh" },
+    thread: { review: "independent" },
+  });
+  assert.equal(resolved.values.investigateModel, "gpt-6.2-astra");
+  assert.equal(resolved.values.investigateReasoning, "xhigh");
+  assert.equal(resolved.sources.investigateReasoning, "project");
+  assert.equal(resolved.values.review, "independent");
+  assert.equal(resolved.values.reviewModel, "claude-opus-5-5");
+  assert.equal(resolved.values.delegation, "prefer");
+});
+
+test("the delegation policy is added unless it is off, and strict forbids project edits", () => {
+  assert.equal(delegationInstructions("off"), null);
+  assert.match(delegationInstructions("prefer") ?? "", /trivial edit/);
+  assert.match(delegationInstructions("strict") ?? "", /do not change project files yourself/);
+  assert.match(delegationInstructions("prefer") ?? "", /kind=investigate/);
 });

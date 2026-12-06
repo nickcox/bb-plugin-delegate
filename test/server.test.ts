@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   createFakePluginHost,
+  makePluginAgentConfigurationContext,
   makeThreadResponse,
 } from "@get-bb/plugin-sdk/testing";
 import plugin from "../server.ts";
@@ -11,6 +12,8 @@ async function setUp() {
   const metadata = new Map<string, Record<string, unknown>>();
   const { bb, harness } = createFakePluginHost({
     pluginId: "delegate",
+    // The skill in skills/delegate/, which the real host reads from the manifest.
+    agentSkillIds: ["delegate"],
     sdk: {
       threads: {
         get: async ({ threadId }: { threadId: string }) =>
@@ -155,5 +158,57 @@ test("the UI's RPC methods read and change the same values as the CLI", async ()
   assert.deepEqual(list.projects, [
     { projectId: "proj_a", name: "Alpha", overrides: { split: "off" } },
   ]);
+  await harness.lifecycle.dispose();
+});
+
+function context(overrides: {
+  parentThreadId?: string | null;
+  originKind?: "fork" | null;
+  projectId?: string;
+  pluginMetadata?: Record<string, unknown>;
+}) {
+  const base = makePluginAgentConfigurationContext();
+  return {
+    ...base,
+    pluginMetadata: (overrides.pluginMetadata ?? {}) as never,
+    thread: { ...base.thread, parentThreadId: overrides.parentThreadId ?? null },
+    project: { ...base.project, id: overrides.projectId ?? "proj_a" },
+    origin: { kind: overrides.originKind ?? null, pluginId: null },
+  };
+}
+
+test("top-level threads are asked to delegate; implementer threads and side chats are not", async () => {
+  const harness = await setUp();
+  const top = await harness.behavior.resolveAgentConfiguration(context({}));
+  assert.match(top?.instructions ?? "", /Delegation policy \(Delegate plugin, prefer\)/);
+  assert.deepEqual(top?.skills, ["delegate"]);
+
+  const child = await harness.behavior.resolveAgentConfiguration(
+    context({ parentThreadId: "thr_parent" }),
+  );
+  assert.equal(child?.instructions ?? null, null);
+  assert.deepEqual(child?.skills, ["delegate"]);
+
+  const sideChat = await harness.behavior.resolveAgentConfiguration(
+    context({ originKind: "fork" }),
+  );
+  assert.equal(sideChat?.instructions ?? null, null);
+  await harness.lifecycle.dispose();
+});
+
+test("the delegation policy follows project and thread settings", async () => {
+  const harness = await setUp();
+  let result = await harness.behavior.runCli(
+    ["set", "delegation", "off", "--level", "project"],
+    { projectId: "proj_a" },
+  );
+  assert.equal(result.exitCode, 0, result.stderr);
+  const off = await harness.behavior.resolveAgentConfiguration(context({}));
+  assert.equal(off?.instructions ?? null, null);
+
+  const strict = await harness.behavior.resolveAgentConfiguration(
+    context({ pluginMetadata: { settings: { delegation: "strict" } } }),
+  );
+  assert.match(strict?.instructions ?? "", /strict/);
   await harness.lifecycle.dispose();
 });

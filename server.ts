@@ -15,7 +15,10 @@ import {
 import { z } from "zod";
 import {
   DEFAULT_SETTINGS,
+  DELEGATION_VALUES,
   LAND_VALUES,
+  REVIEW_VALUES,
+  delegationInstructions,
   LEVEL_LABELS,
   SETTING_KEYS,
   SPLIT_VALUES,
@@ -88,7 +91,32 @@ const THREAD_METADATA_KEY = "settings";
 type Target = { threadId?: string; projectId?: string };
 
 export default async function plugin(bb: BbPluginApi) {
+  type NameKey =
+    | "investigateProvider"
+    | "investigateModel"
+    | "investigateReasoning"
+    | "reviewProvider"
+    | "reviewModel"
+    | "reviewReasoning";
+  const nameSetting = (key: NameKey, label: string) => ({
+    type: "string" as const,
+    label,
+    default: DEFAULT_SETTINGS[key],
+    experimental_schema: settingsSchema.shape[key],
+  });
+
   const globalSettings = bb.settings.define({
+    delegation: {
+      type: "select",
+      label: "Delegate by default",
+      options: [...DELEGATION_VALUES],
+      experimental_optionLabels: {
+        off: "Off",
+        prefer: "Prefer delegating investigation and implementation",
+        strict: "Always; the supervisor never changes project files",
+      },
+      default: DEFAULT_SETTINGS.delegation,
+    },
     provider: {
       type: "string",
       label: "Implementer provider",
@@ -134,19 +162,58 @@ export default async function plugin(bb: BbPluginApi) {
       },
       default: DEFAULT_SETTINGS.split,
     },
+    investigateProvider: nameSetting("investigateProvider", "Investigator provider"),
+    investigateModel: nameSetting("investigateModel", "Investigator model"),
+    investigateReasoning: nameSetting(
+      "investigateReasoning",
+      "Investigator reasoning level",
+    ),
+    review: {
+      type: "select",
+      label: "Independent review",
+      options: [...REVIEW_VALUES],
+      experimental_optionLabels: {
+        auto: "When the supervisor judges a change risky",
+        supervisor: "Never; the supervisor reviews alone",
+        independent: "For every implementation task",
+      },
+      default: DEFAULT_SETTINGS.review,
+    },
+    reviewProvider: nameSetting("reviewProvider", "Independent reviewer provider"),
+    reviewModel: nameSetting("reviewModel", "Independent reviewer model"),
+    reviewReasoning: nameSetting(
+      "reviewReasoning",
+      "Independent reviewer reasoning level",
+    ),
   });
+
+  // configure() runs synchronously, so the values it needs for all projects
+  // and for each project are kept in memory and updated on every change.
+  let globalCache: DelegateSettings = DEFAULT_SETTINGS;
+  const projectCache = new Map<string, Overrides>();
 
   async function readGlobal(): Promise<DelegateSettings> {
     // A stored value that no longer validates falls back to the default for
     // that key only.
-    return { ...DEFAULT_SETTINGS, ...readOverrides(await globalSettings.get()) };
+    globalCache = {
+      ...DEFAULT_SETTINGS,
+      ...readOverrides(await globalSettings.get()),
+    };
+    return globalCache;
   }
 
   async function readProject(projectId: string | null): Promise<Overrides> {
     if (projectId === null) return {};
-    return readOverrides(
+    const overrides = readOverrides(
       await bb.storage.kv.get(PROJECT_KEY_PREFIX + projectId),
     );
+    projectCache.set(projectId, overrides);
+    return overrides;
+  }
+
+  await readGlobal();
+  for (const key of await bb.storage.kv.list(PROJECT_KEY_PREFIX)) {
+    await readProject(key.slice(PROJECT_KEY_PREFIX.length));
   }
 
   async function readThread(threadId: string | null): Promise<Overrides> {
@@ -204,6 +271,7 @@ export default async function plugin(bb: BbPluginApi) {
       const next = applyOverrides(await readProject(projectId), change);
       if (Object.keys(next).length === 0) await bb.storage.kv.delete(key);
       else await bb.storage.kv.set(key, next);
+      projectCache.set(projectId, next);
     } else {
       if (threadId === null) throw new Error("No thread to change.");
       const next = applyOverrides(await readThread(threadId), change);
@@ -221,7 +289,27 @@ export default async function plugin(bb: BbPluginApi) {
 
   // Changes made on the Settings page reach open thread rows too.
   globalSettings.onChange(() => {
+    void readGlobal();
     bb.realtime.publish(SETTINGS_CHANGED, { level: "global" });
+  });
+
+  // Ask top-level threads to delegate by default. Implementer threads (which
+  // have a parent) and side chats do their own work, so they get no policy.
+  bb.agents.configure((context) => {
+    const isSupervisor =
+      context.thread.parentThreadId === null && context.origin.kind !== "fork";
+    if (!isSupervisor) return { tools: [], skills: ["delegate"] };
+    const { values } = resolveSettings({
+      global: globalCache,
+      project: projectCache.get(context.project.id) ?? {},
+      thread: readOverrides(context.pluginMetadata[THREAD_METADATA_KEY]),
+    });
+    const instructions = delegationInstructions(values.delegation);
+    return {
+      tools: [],
+      skills: ["delegate"],
+      ...(instructions === null ? {} : { instructions }),
+    };
   });
 
   bb.rpc.register(rpcContract, {

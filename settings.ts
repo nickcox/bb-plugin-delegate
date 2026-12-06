@@ -5,41 +5,88 @@
 // rules. It has no bb imports.
 import { z } from "zod";
 
+// The unprefixed implementer keys predate task kinds and keep their names so
+// stored values and existing `/delegate` requests stay valid.
 export const SETTING_KEYS = [
+  "delegation",
   "provider",
   "model",
   "reasoning",
   "passes",
   "land",
   "split",
+  "investigateProvider",
+  "investigateModel",
+  "investigateReasoning",
+  "review",
+  "reviewProvider",
+  "reviewModel",
+  "reviewReasoning",
 ] as const;
 export type SettingKey = (typeof SETTING_KEYS)[number];
 
+export const DELEGATION_VALUES = ["off", "prefer", "strict"] as const;
 export const LAND_VALUES = ["none", "ff", "pr"] as const;
 export const SPLIT_VALUES = ["auto", "off"] as const;
+export const REVIEW_VALUES = ["auto", "supervisor", "independent"] as const;
+
+/** The provider, model and reasoning keys for each agent role. */
+export const PROFILE_KEYS = {
+  implement: { provider: "provider", model: "model", reasoning: "reasoning" },
+  investigate: {
+    provider: "investigateProvider",
+    model: "investigateModel",
+    reasoning: "investigateReasoning",
+  },
+  review: {
+    provider: "reviewProvider",
+    model: "reviewModel",
+    reasoning: "reviewReasoning",
+  },
+} as const satisfies Record<
+  string,
+  { provider: SettingKey; model: SettingKey; reasoning: SettingKey }
+>;
+export type ProfileRole = keyof typeof PROFILE_KEYS;
 export const MIN_PASSES = 1;
 export const MAX_PASSES = 20;
 
 const nameSchema = z.string().trim().min(1).max(120);
 
 export const settingsSchema = z.object({
+  delegation: z.enum(DELEGATION_VALUES),
   provider: nameSchema,
   model: nameSchema,
   reasoning: nameSchema,
   passes: z.number().int().min(MIN_PASSES).max(MAX_PASSES),
   land: z.enum(LAND_VALUES),
   split: z.enum(SPLIT_VALUES),
+  investigateProvider: nameSchema,
+  investigateModel: nameSchema,
+  investigateReasoning: nameSchema,
+  review: z.enum(REVIEW_VALUES),
+  reviewProvider: nameSchema,
+  reviewModel: nameSchema,
+  reviewReasoning: nameSchema,
 });
 export type DelegateSettings = z.infer<typeof settingsSchema>;
 
 /** The plugin's defaults for all projects, used until the user changes them. */
 export const DEFAULT_SETTINGS: DelegateSettings = {
+  delegation: "prefer",
   provider: "codex",
   model: "gpt-6.2-sol",
   reasoning: "medium",
   passes: 5,
   land: "none",
   split: "auto",
+  investigateProvider: "codex",
+  investigateModel: "gpt-6.2-astra",
+  investigateReasoning: "high",
+  review: "auto",
+  reviewProvider: "claude-code",
+  reviewModel: "claude-opus-5-5",
+  reviewReasoning: "high",
 };
 
 /** Values set at one level; a missing key means "use the level below". */
@@ -144,6 +191,10 @@ export function describeAllowed(key: SettingKey): string {
       return `land must be one of: ${LAND_VALUES.join(", ")}`;
     case "split":
       return `split must be one of: ${SPLIT_VALUES.join(", ")}`;
+    case "delegation":
+      return `delegation must be one of: ${DELEGATION_VALUES.join(", ")}`;
+    case "review":
+      return `review must be one of: ${REVIEW_VALUES.join(", ")}`;
     default:
       return `${key} must be a non-empty name of at most 120 characters`;
   }
@@ -153,6 +204,37 @@ export function describeAllowed(key: SettingKey): string {
 export function summariseSettings(values: DelegateSettings): string {
   const passes = values.passes === 1 ? "1 pass" : `${values.passes} passes`;
   return `${values.provider}/${values.model} · ${values.reasoning} · ${passes} · land ${values.land}`;
+}
+
+/** A longer summary covering every role, for tooltips. */
+export function describeSettings(values: DelegateSettings): string {
+  return [
+    `Implement: ${summariseSettings(values)}`,
+    `Investigate: ${values.investigateProvider}/${values.investigateModel} · ${values.investigateReasoning}`,
+    `Review: ${values.review} (independent reviewer ${values.reviewProvider}/${values.reviewModel} · ${values.reviewReasoning})`,
+    `Delegation: ${values.delegation}`,
+  ].join("\n");
+}
+
+const DELEGATION_COMMON = [
+  "Delegate the work with the `delegate` skill's procedure, choosing `kind=implement` for changes to the project and `kind=investigate` for investigation, diagnosis, reproduction or audits that need more than a quick look.",
+  "When you delegate, say in one or two lines what you are delegating and why, then go ahead without waiting for a reply.",
+  "Do the work yourself when the user asks you to, and for conversation, planning discussion and questions you can answer from what you already know.",
+];
+
+/**
+ * Instructions added to top-level threads so the agent delegates by default.
+ * Null when delegation is off.
+ */
+export function delegationInstructions(
+  mode: DelegateSettings["delegation"],
+): string | null {
+  if (mode === "off") return null;
+  const rule =
+    mode === "strict"
+      ? "Delegation policy (Delegate plugin, strict): do not change project files yourself. Delegate all coding, investigation, bug reproduction and audits. You may read files to plan, answer questions and review delegated work."
+      : "Delegation policy (Delegate plugin, prefer): delegate investigation and implementation rather than doing them yourself. You may read code to plan or answer a quick question, and make a trivial edit of a line or two yourself.";
+  return [rule, ...DELEGATION_COMMON].join("\n");
 }
 
 /**
@@ -176,6 +258,10 @@ export function buildDelegateArguments(
   return parts.join(" ");
 }
 
+/** The kind of task for one run; `auto` lets the supervisor choose. */
+export const KIND_VALUES = ["auto", "implement", "investigate"] as const;
+export type TaskKind = (typeof KIND_VALUES)[number];
+
 /** Where the supervisor takes the task from, as chosen in the composer popup. */
 export const TASK_SOURCES = ["conversation", "composer", "file", "task"] as const;
 export type TaskSource = (typeof TASK_SOURCES)[number];
@@ -188,6 +274,7 @@ const TASK_KEY_PATTERN = /^[A-Za-z][A-Za-z0-9]*-\d+$/;
 export interface DelegateRequest {
   /** Changed settings as `key=value` text, from `buildDelegateArguments`. */
   settingsText: string;
+  kind: TaskKind;
   source: TaskSource;
   /** The file path or bb Tasks key, for those sources. */
   reference: string;
@@ -237,6 +324,7 @@ export function buildDelegateMessage(
   request: DelegateRequest,
 ): { text: string; draftOffset: number | null } {
   const header = [command];
+  if (request.kind !== "auto") header.push(`kind=${request.kind}`);
   if (request.settingsText !== "") header.push(request.settingsText);
   const reference = request.reference.trim();
   if (request.source === "conversation") header.push("task=conversation");
