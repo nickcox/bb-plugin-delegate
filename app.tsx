@@ -30,7 +30,9 @@ import type { SettingsView, rpcContract } from "./server.ts";
 import {
   LAND_VALUES,
   LEVEL_LABELS,
+  MAX_PARALLEL,
   MAX_PASSES,
+  MIN_PARALLEL,
   MIN_PASSES,
   SPLIT_VALUES,
   DELEGATION_VALUES,
@@ -261,28 +263,36 @@ function Select<Value extends string>({
   );
 }
 
-function PassesInput({
+/** A whole-number input that ignores values outside `min`–`max`. */
+function WholeNumberInput({
+  label,
   value,
+  min,
+  max,
   onChange,
 }: {
+  label: string;
   value: number;
+  min: number;
+  max: number;
   onChange: (value: number) => void;
 }) {
   return (
     <input
       type="number"
-      aria-label="Most fix passes"
-      min={MIN_PASSES}
-      max={MAX_PASSES}
+      aria-label={label}
+      min={min}
+      max={max}
       step={1}
       className={cn(controlClass, "w-16")}
       value={value}
       onChange={(event) => {
         const next = Number(event.target.value);
-        if (Number.isInteger(next) && next >= MIN_PASSES && next <= MAX_PASSES) {
+        if (Number.isInteger(next) && next >= min && next <= max) {
           onChange(next);
         }
       }}
+      onKeyDown={stopFormSubmit}
     />
   );
 }
@@ -320,10 +330,16 @@ function ProfilePicker({
 const profileKeys = (role: ProfileRole): SettingKey[] =>
   Object.values(PROFILE_KEYS[role]);
 
-export type SettingsSection = "delegation" | "implement" | "investigate" | "review";
+export type SettingsSection =
+  | "delegation"
+  | "planning"
+  | "implement"
+  | "investigate"
+  | "review";
 
 const SECTION_TITLES: Record<SettingsSection, string> = {
   delegation: "Delegation",
+  planning: "Planning",
   implement: "Implementation tasks",
   investigate: "Investigation tasks",
   review: "Review",
@@ -367,8 +383,11 @@ function SettingsFields({
           {extra?.(profileKeys("implement"))}
         </Field>
         <Field label="Most fix passes">
-          <PassesInput
+          <WholeNumberInput
+            label="Most fix passes"
             value={values.passes}
+            min={MIN_PASSES}
+            max={MAX_PASSES}
             onChange={(passes) => onChange({ passes })}
           />
           {extra?.(["passes"])}
@@ -383,6 +402,10 @@ function SettingsFields({
           />
           {extra?.(["land"])}
         </Field>
+      </>
+    ),
+    planning: (
+      <>
         <Field label="Divide into tasks">
           <Select
             label="Divide into tasks"
@@ -392,6 +415,16 @@ function SettingsFields({
             onChange={(split) => onChange({ split })}
           />
           {extra?.(["split"])}
+        </Field>
+        <Field label="Most running at once">
+          <WholeNumberInput
+            label="Most child threads running at once"
+            value={values.parallel}
+            min={MIN_PARALLEL}
+            max={MAX_PARALLEL}
+            onChange={(parallel) => onChange({ parallel })}
+          />
+          {extra?.(["parallel"])}
         </Field>
       </>
     ),
@@ -462,7 +495,7 @@ function LevelSettings({
   return (
     <SettingsFields
       values={{ ...below, ...own }}
-      sections={["delegation", "implement", "investigate", "review"]}
+      sections={["delegation", "planning", "implement", "investigate", "review"]}
       onChange={(set) => void update(level, { set })}
       extra={(keys) =>
         keys.some((key) => own[key] !== undefined) ? (
@@ -623,9 +656,9 @@ const SOURCE_LABELS: Record<TaskSource, string> = {
 
 /** The settings that matter for each kind of task. */
 const POPUP_SECTIONS: Record<TaskKind, readonly SettingsSection[]> = {
-  auto: ["implement", "investigate", "review"],
-  implement: ["implement", "review"],
-  investigate: ["investigate"],
+  auto: ["planning", "implement", "investigate", "review"],
+  implement: ["planning", "implement", "review"],
+  investigate: ["planning", "investigate"],
 };
 
 function DelegatePopup() {

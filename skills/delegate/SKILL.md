@@ -17,6 +17,7 @@ Before planning, run `bb delegate settings --json` from this thread. Its `values
 | `passes` | Most fix passes (or follow-up rounds for an investigation) per task before you stop and ask the user |
 | `land` | What to do with accepted implementation work: `none` (leave the branch), `ff` (fast-forward the base branch), or `pr` (push and open a pull request) |
 | `split` | `auto` lets you divide the work into several tasks; `off` keeps it as one task |
+| `parallel` | Most child threads (implementers, investigators and reviewers together) running at once |
 | `investigateProvider`, `investigateModel`, `investigateReasoning` | Investigator profile |
 | `review` | Independent review of implementation work: `auto` (when you judge the change risky), `supervisor` (never; you review alone), `independent` (every implementation task) |
 | `reviewProvider`, `reviewModel`, `reviewReasoning` | Independent reviewer profile |
@@ -61,8 +62,22 @@ Whatever the source, write the task you will work from to `$BB_THREAD_STORAGE/de
 
 1. Read enough of the repository to understand the task: its AGENTS.md or CLAUDE.md, the code involved, and any specification or issue the user names.
 2. Decide the acceptance criteria – what must be true for you to accept the work – and the checks that prove them. For an implementation, find the repository's checks (for example `.docket/checks.json`, package scripts, CI configuration). For an investigation, list the questions the report must answer. Add them to `task.md`.
-3. If `split` is `auto` and the work has clearly separate parts, divide it into tasks. Run independent tasks at the same time, each in its own worktree. Start a task that depends on another only after that task is accepted, with `--base-branch` set to the accepted branch.
+3. If `split` is `auto` and the work has clearly separate parts, divide it into tasks, then decide which can run at the same time (see Parallel work).
 4. Tell the user the plan in a few lines (where the task came from, a summary of it, the kind, the tasks, acceptance criteria and settings, and the path to `task.md`), then continue without waiting for a reply unless a stop condition applies. If you took the task from the conversation, the summary lets the user check what you took without restating it.
+
+### Parallel work
+
+Run tasks at the same time only when all of these hold:
+
+- they change separate files or modules
+- none depends on a design decision that has not been made yet, or on another task's result
+- each can be reviewed and accepted on its own
+
+Otherwise run them one after another: when tasks share files, a schema or an interface, conflicts and rework cost more than the time saved. Start a task that depends on another only after that task is accepted, with `--base-branch` set to the accepted branch.
+
+Never have more than `parallel` child threads running at once, counting implementers, investigators and independent reviewers. Start the next task when one finishes. Investigations change nothing, so they are the safest to run side by side, for example to compare two approaches.
+
+Children that finish together wait for your review, so prefer starting the task you can review soonest. bb also limits how many threads run on a machine; a child over that limit waits to start, which is not a failure.
 
 ## 2. Brief and spawn
 
@@ -85,6 +100,11 @@ For an investigation, also:
 - **No changes** – do not commit or leave changes in the project. Temporary scripts or reproductions are fine if you delete them afterwards.
 - **Evidence** – back each finding with file paths and line numbers, commands run and their output, or reproduction steps. Say which findings are confirmed and which are inferred.
 - **Final reply** – the report: a short answer to each question, the evidence, any options with their trade-offs and a recommendation, and what remains unknown.
+
+A new worktree starts from committed history, so it cannot see uncommitted changes in the current checkout. Check with `git status` before spawning:
+
+- If the task concerns uncommitted work (for example "why does my current change fail?"), run an investigation in the current environment instead of a worktree, with `--environment "$BB_ENVIRONMENT_ID"` in place of `--new-environment worktree`, and tell the investigator not to change any files.
+- If an implementation depends on uncommitted changes, stop and ask the user to commit them, or to confirm that the task should start without them.
 
 Spawn the child with the profile for its kind (implementer: `provider`, `model`, `reasoning`; investigator: the `investigate…` settings). Both kinds get their own worktree, so an investigation's experiments never touch the user's checkout:
 
@@ -175,8 +195,10 @@ Other tasks that do not depend on the blocked one may continue.
 When an implementation task passes review:
 
 - `land=none`: leave the branch and worktree as they are.
-- `land=ff`: fast-forward the base branch to the accepted commit only if the base has not moved; if it has, stop and ask.
+- `land=ff`: fast-forward the base branch to the accepted commit. If the base has moved, for example because another task landed first, ask the implementer to rebase onto the new base and rerun its checks, review what changed, then fast-forward. Stop and ask only if the rebase has conflicts the implementer cannot resolve within the task.
 - `land=pr`: push the branch and open a pull request with `gh`, then report its URL.
+
+When several tasks are accepted together, land the smallest and least risky first, then bring the others up to date with it as described for `land=ff`.
 
 Do not archive accepted implementation threads unless the work has landed. Archiving removes the worktree after a few minutes. Archive investigation and review threads once you have saved their reports.
 

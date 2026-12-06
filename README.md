@@ -8,7 +8,7 @@ A bb plugin for supervised delegation. A supervisor thread hands a coding task t
 - **Two kinds of task.** Implementation produces commits on a worktree branch; investigation produces a report and never changes the project. The supervisor chooses the kind unless the request names it with `kind=implement` or `kind=investigate`.
 - **Saved settings**, at three levels; a value set for a thread takes precedence over one set for its project, which takes precedence over the value for all projects:
   - the delegation policy (`delegation`: `off`, `prefer`, `strict`)
-  - the implementer profile (`provider`, `model`, `reasoning`), the most fix passes (`passes`), what to do with accepted work (`land`) and whether to divide work into several tasks (`split`)
+  - the implementer profile (`provider`, `model`, `reasoning`), the most fix passes (`passes`), what to do with accepted work (`land`) and whether to divide work into several tasks (`split`), and the most child threads running at once (`parallel`, default 4)
   - the investigator profile (`investigateProvider`, `investigateModel`, `investigateReasoning`)
   - independent review (`review`: `auto`, `supervisor`, `independent`) and the reviewer profile (`reviewProvider`, `reviewModel`, `reviewReasoning`)
 - **A delegation policy for top-level threads.** Unless `delegation` is `off`, the plugin adds instructions asking the thread's agent to delegate investigation and implementation with the skill. `prefer` still allows quick reads and trivial edits; `strict` forbids project edits. Child threads and side chats get no policy, so implementers do their own work.

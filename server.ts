@@ -162,6 +162,12 @@ export default async function plugin(bb: BbPluginApi) {
       },
       default: DEFAULT_SETTINGS.split,
     },
+    parallel: {
+      type: "number",
+      label: "Most child threads running at once",
+      default: DEFAULT_SETTINGS.parallel,
+      experimental_schema: settingsSchema.shape.parallel,
+    },
     investigateProvider: nameSetting("investigateProvider", "Investigator provider"),
     investigateModel: nameSetting("investigateModel", "Investigator model"),
     investigateReasoning: nameSetting(

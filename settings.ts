@@ -15,6 +15,7 @@ export const SETTING_KEYS = [
   "passes",
   "land",
   "split",
+  "parallel",
   "investigateProvider",
   "investigateModel",
   "investigateReasoning",
@@ -50,6 +51,8 @@ export const PROFILE_KEYS = {
 export type ProfileRole = keyof typeof PROFILE_KEYS;
 export const MIN_PASSES = 1;
 export const MAX_PASSES = 20;
+export const MIN_PARALLEL = 1;
+export const MAX_PARALLEL = 10;
 
 const nameSchema = z.string().trim().min(1).max(120);
 
@@ -61,6 +64,7 @@ export const settingsSchema = z.object({
   passes: z.number().int().min(MIN_PASSES).max(MAX_PASSES),
   land: z.enum(LAND_VALUES),
   split: z.enum(SPLIT_VALUES),
+  parallel: z.number().int().min(MIN_PARALLEL).max(MAX_PARALLEL),
   investigateProvider: nameSchema,
   investigateModel: nameSchema,
   investigateReasoning: nameSchema,
@@ -80,6 +84,7 @@ export const DEFAULT_SETTINGS: DelegateSettings = {
   passes: 5,
   land: "none",
   split: "auto",
+  parallel: 4,
   investigateProvider: "codex",
   investigateModel: "gpt-6.2-astra",
   investigateReasoning: "high",
@@ -175,7 +180,8 @@ export function parseSettingValue(
   key: SettingKey,
   text: string,
 ): { ok: true; value: Overrides } | { ok: false; error: string } {
-  const raw: unknown = key === "passes" ? Number(text) : text;
+  const raw: unknown =
+    key === "passes" || key === "parallel" ? Number(text) : text;
   const parsed = settingsSchema.shape[key].safeParse(raw);
   if (!parsed.success) {
     return { ok: false, error: describeAllowed(key) };
@@ -187,6 +193,8 @@ export function describeAllowed(key: SettingKey): string {
   switch (key) {
     case "passes":
       return `passes must be a whole number from ${MIN_PASSES} to ${MAX_PASSES}`;
+    case "parallel":
+      return `parallel must be a whole number from ${MIN_PARALLEL} to ${MAX_PARALLEL}`;
     case "land":
       return `land must be one of: ${LAND_VALUES.join(", ")}`;
     case "split":
@@ -210,6 +218,7 @@ export function summariseSettings(values: DelegateSettings): string {
 export function describeSettings(values: DelegateSettings): string {
   return [
     `Implement: ${summariseSettings(values)}`,
+    `At most ${values.parallel} running at once; split ${values.split}`,
     `Investigate: ${values.investigateProvider}/${values.investigateModel} · ${values.investigateReasoning}`,
     `Review: ${values.review} (independent reviewer ${values.reviewProvider}/${values.reviewModel} · ${values.reviewReasoning})`,
     `Delegation: ${values.delegation}`,

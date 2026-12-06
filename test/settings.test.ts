@@ -175,3 +175,13 @@ test("the delegation policy is added unless it is off, and strict forbids projec
   assert.match(delegationInstructions("strict") ?? "", /do not change project files yourself/);
   assert.match(delegationInstructions("prefer") ?? "", /kind=investigate/);
 });
+
+test("at most four child threads run at once unless changed, within 1 to 10", () => {
+  assert.equal(DEFAULT_SETTINGS.parallel, 4);
+  assert.deepEqual(parseSettingValue("parallel", "2"), { ok: true, value: { parallel: 2 } });
+  assert.equal(parseSettingValue("parallel", "0").ok, false);
+  assert.equal(parseSettingValue("parallel", "11").ok, false);
+  const resolved = resolveSettings({ global: DEFAULT_SETTINGS, project: { parallel: 2 }, thread: {} });
+  assert.equal(resolved.values.parallel, 2);
+  assert.equal(resolved.sources.parallel, "project");
+});
