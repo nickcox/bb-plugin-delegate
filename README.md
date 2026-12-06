@@ -1,0 +1,56 @@
+# bb-plugin-delegate
+
+A bb plugin for supervised delegation. A supervisor thread hands a coding task to an implementer thread in its own worktree, reviews the work itself, sends it back for fixes up to a limit, and stops for you only when a decision is yours.
+
+## What it adds
+
+- **The `delegate` skill** (`skills/delegate/SKILL.md`), available as `/delegate` in every thread. It describes the supervisor's procedure: where the task comes from, briefing, spawning, review, fix passes, stop conditions, landing and reporting.
+- **Saved settings** for the implementer's provider, model and reasoning level, the most fix passes, what to do with accepted work (`land`) and whether to divide work into several tasks (`split`). They can be set at three levels; a value set for a thread takes precedence over one set for its project, which takes precedence over the value for all projects.
+- **A Delegate row in the thread context card**, showing the model and passes that apply to the thread. Clicking it opens a dialog to change the values for the thread or for its project.
+- **Composer controls:**
+  - a Delegate button beside the voice button, which opens a popup to change settings for one run and send
+  - a "Delegate…" row in the `+` menu, which opens the same popup (the button is hidden when the composer uses its compact layout)
+  - a "Send as delegated task" row in the send button's menu, which sends straight away with the saved settings
+
+  Each sends the draft as `/delegate <changed settings>` followed by the draft as the task. With an empty draft in an existing thread, the task is the next steps agreed in that conversation.
+- **A section on the plugin's settings page** listing projects that have their own values, with a button to reset each one. The values for all projects are the plugin's ordinary settings above it.
+
+## CLI
+
+The skill reads its settings with `bb delegate settings --json`. The same commands are available to you:
+
+```sh
+bb delegate settings [--thread <id>] [--project <id>] [--json]
+bb delegate set <key> <value> --level thread|project|global [--thread <id>] [--project <id>]
+bb delegate unset <key> --level thread|project|global [--thread <id>] [--project <id>]
+```
+
+Run from a thread, the commands use that thread and its project. `--project` on its own means the project rather than the calling thread. Keys are `provider`, `model`, `reasoning`, `passes` (1–20), `land` (`none`, `ff`, `pr`) and `split` (`auto`, `off`).
+
+## Where values are stored
+
+| Level | Storage |
+| --- | --- |
+| All projects | The plugin's settings (Settings → Installed plugins → Delegate, or `bb plugin config delegate`) |
+| One project | The plugin's key-value storage, under `project:<project-id>` |
+| One thread | The thread's plugin metadata, under the `delegate` namespace |
+
+## Development
+
+```sh
+npm install
+npm run typecheck
+npm test          # node:test, using bb's fake plugin host
+bb plugin build
+bb plugin install .        # first time
+bb plugin reload delegate  # after changes
+```
+
+`settings.ts` holds the rules shared by the server, the UI and the tests. `server.ts` stores the values and registers the RPC methods and the CLI. `app.tsx` is the UI.
+
+The context card row, composer popup and provider picker use bb SDK APIs marked experimental, so a bb update may need small changes here. Run `bb plugin types` after upgrading bb to update the SDK declarations.
+
+## Limits
+
+- bb shows the thread context card only in panes wide enough for it, and only while bb's `threadContextCard` experiment is on; otherwise the Delegate row is not visible. The composer controls and the CLI work either way.
+- The popup's Delegate button is disabled while the thread is running a turn, so a delegation never steers a turn already in progress.

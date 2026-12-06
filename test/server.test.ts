@@ -1,0 +1,159 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import {
+  createFakePluginHost,
+  makeThreadResponse,
+} from "@get-bb/plugin-sdk/testing";
+import plugin from "../server.ts";
+
+/** A fake host with one project and in-memory thread metadata. */
+async function setUp() {
+  const metadata = new Map<string, Record<string, unknown>>();
+  const { bb, harness } = createFakePluginHost({
+    pluginId: "delegate",
+    sdk: {
+      threads: {
+        get: async ({ threadId }: { threadId: string }) =>
+          makeThreadResponse({ id: threadId, projectId: "proj_a" }),
+        getPluginMetadata: async ({ threadId }: { threadId: string }) =>
+          metadata.get(threadId) ?? null,
+        updatePluginMetadata: async ({
+          threadId,
+          set,
+        }: {
+          threadId: string;
+          set: Record<string, unknown>;
+        }) => {
+          const next = { ...metadata.get(threadId), ...set };
+          metadata.set(threadId, next);
+          return next;
+        },
+      },
+      projects: {
+        list: async () => [{ id: "proj_a", name: "Alpha" }],
+      },
+    } as never,
+  });
+  await plugin(bb);
+  return harness;
+}
+
+async function settingsFor(
+  harness: Awaited<ReturnType<typeof setUp>>,
+  ctx: { threadId?: string; projectId?: string },
+) {
+  const result = await harness.behavior.runCli(["settings", "--json"], ctx);
+  assert.equal(result.exitCode, 0, result.stderr);
+  return JSON.parse(result.stdout ?? "");
+}
+
+test("settings start at the plugin defaults for all projects", async () => {
+  const harness = await setUp();
+  const view = await settingsFor(harness, { threadId: "thr_1" });
+  assert.equal(view.projectId, "proj_a");
+  assert.equal(view.values.provider, "codex");
+  assert.equal(view.values.model, "gpt-6.2-sol");
+  assert.equal(view.values.reasoning, "medium");
+  assert.equal(view.values.passes, 5);
+  assert.equal(view.values.land, "none");
+  assert.equal(view.sources.passes, "global");
+  await harness.lifecycle.dispose();
+});
+
+test("a project value applies to every thread in the project; a thread value only to that thread", async () => {
+  const harness = await setUp();
+  const ctx = { threadId: "thr_1", projectId: "proj_a" };
+  let result = await harness.behavior.runCli(
+    ["set", "land", "pr", "--level", "project"],
+    ctx,
+  );
+  assert.equal(result.exitCode, 0, result.stderr);
+  result = await harness.behavior.runCli(
+    ["set", "passes", "3", "--level", "thread"],
+    ctx,
+  );
+  assert.equal(result.exitCode, 0, result.stderr);
+
+  const here = await settingsFor(harness, { threadId: "thr_1" });
+  assert.equal(here.values.land, "pr");
+  assert.equal(here.sources.land, "project");
+  assert.equal(here.values.passes, 3);
+  assert.equal(here.sources.passes, "thread");
+
+  const sibling = await settingsFor(harness, { threadId: "thr_2" });
+  assert.equal(sibling.values.land, "pr");
+  assert.equal(sibling.values.passes, 5);
+
+  result = await harness.behavior.runCli(
+    ["unset", "land", "--level", "project"],
+    ctx,
+  );
+  assert.equal(result.exitCode, 0, result.stderr);
+  const after = await settingsFor(harness, { threadId: "thr_2" });
+  assert.equal(after.values.land, "none");
+  await harness.lifecycle.dispose();
+});
+
+test("changing the value for all projects and removing it restores the default", async () => {
+  const harness = await setUp();
+  let result = await harness.behavior.runCli(
+    ["set", "model", "gpt-6.2-astra", "--level", "global"],
+    {},
+  );
+  assert.equal(result.exitCode, 0, result.stderr);
+  assert.equal((await settingsFor(harness, {})).values.model, "gpt-6.2-astra");
+  result = await harness.behavior.runCli(
+    ["unset", "model", "--level", "global"],
+    {},
+  );
+  assert.equal(result.exitCode, 0, result.stderr);
+  assert.equal((await settingsFor(harness, {})).values.model, "gpt-6.2-sol");
+  await harness.lifecycle.dispose();
+});
+
+test("invalid values and missing targets are refused with a hint", async () => {
+  const harness = await setUp();
+  let result = await harness.behavior.runCli(
+    ["set", "passes", "0", "--level", "project"],
+    { projectId: "proj_a" },
+  );
+  assert.notEqual(result.exitCode, 0);
+  assert.match(result.stderr ?? "", /whole number from 1 to 20/);
+
+  result = await harness.behavior.runCli(
+    ["set", "passes", "3", "--level", "thread"],
+    { projectId: "proj_a" },
+  );
+  assert.notEqual(result.exitCode, 0);
+  assert.match(result.stderr ?? "", /--thread/);
+
+  result = await harness.behavior.runCli(
+    ["set", "colour", "blue", "--level", "global"],
+    {},
+  );
+  assert.notEqual(result.exitCode, 0);
+  assert.match(result.stderr ?? "", /Unknown setting/);
+  await harness.lifecycle.dispose();
+});
+
+test("the UI's RPC methods read and change the same values as the CLI", async () => {
+  const harness = await setUp();
+  await harness.behavior.callRpc("settings_update", {
+    projectId: "proj_a",
+    level: "project",
+    set: { split: "off" },
+  });
+  const view = (await harness.behavior.callRpc("settings_get", {
+    threadId: "thr_9",
+  })) as { values: { split: string } };
+  assert.equal(view.values.split, "off");
+
+  const list = (await harness.behavior.callRpc(
+    "project_overrides_list",
+    null,
+  )) as { projects: { name: string; overrides: unknown }[] };
+  assert.deepEqual(list.projects, [
+    { projectId: "proj_a", name: "Alpha", overrides: { split: "off" } },
+  ]);
+  await harness.lifecycle.dispose();
+});

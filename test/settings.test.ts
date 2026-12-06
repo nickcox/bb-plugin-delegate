@@ -1,0 +1,143 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import {
+  DEFAULT_SETTINGS,
+  applyOverrides,
+  buildDelegateArguments,
+  buildDelegateMessage,
+  checkDelegateRequest,
+  parseSettingValue,
+  readOverrides,
+  resolveSettings,
+  summariseSettings,
+} from "../settings.ts";
+
+test("a thread value beats a project value, which beats the value for all projects", () => {
+  const resolved = resolveSettings({
+    global: DEFAULT_SETTINGS,
+    project: { passes: 3, land: "pr" },
+    thread: { passes: 2 },
+  });
+  assert.equal(resolved.values.passes, 2);
+  assert.equal(resolved.sources.passes, "thread");
+  assert.equal(resolved.values.land, "pr");
+  assert.equal(resolved.sources.land, "project");
+  assert.equal(resolved.values.model, "gpt-6.2-sol");
+  assert.equal(resolved.sources.model, "global");
+});
+
+test("stored overrides keep valid values and drop invalid ones", () => {
+  assert.deepEqual(
+    readOverrides({ passes: 99, land: "pr", model: "", extra: true }),
+    { land: "pr" },
+  );
+  assert.deepEqual(readOverrides(null), {});
+  assert.deepEqual(readOverrides(["passes"]), {});
+});
+
+test("removing a value lets the level below apply", () => {
+  assert.deepEqual(
+    applyOverrides({ passes: 3, land: "pr" }, { unset: ["passes"] }),
+    { land: "pr" },
+  );
+  assert.deepEqual(applyOverrides({}, { set: { split: "off" } }), {
+    split: "off",
+  });
+});
+
+test("CLI values are checked against each setting's rules", () => {
+  assert.deepEqual(parseSettingValue("passes", "3"), {
+    ok: true,
+    value: { passes: 3 },
+  });
+  assert.equal(parseSettingValue("passes", "0").ok, false);
+  assert.equal(parseSettingValue("passes", "2.5").ok, false);
+  assert.equal(parseSettingValue("land", "merge").ok, false);
+  assert.deepEqual(parseSettingValue("model", "claude-opus-5-5"), {
+    ok: true,
+    value: { model: "claude-opus-5-5" },
+  });
+});
+
+test("the delegate button sends only the values that differ for this run", () => {
+  assert.equal(
+    buildDelegateArguments(
+      DEFAULT_SETTINGS,
+      { passes: 3, land: "none", model: "gpt-6.2-sol" },
+      "  add retry to sync  ",
+    ),
+    "passes=3 add retry to sync",
+  );
+  assert.equal(buildDelegateArguments(DEFAULT_SETTINGS, {}, ""), "");
+});
+
+test("the summary names the implementer, passes and landing", () => {
+  assert.equal(
+    summariseSettings({ ...DEFAULT_SETTINGS, passes: 1 }),
+    "codex/gpt-6.2-sol · medium · 1 pass · land none",
+  );
+});
+
+const request = {
+  settingsText: "",
+  source: "conversation" as const,
+  reference: "",
+  draft: "",
+  instructions: "",
+};
+
+test("the agreed next steps are named explicitly, with no extra text when none is given", () => {
+  assert.deepEqual(buildDelegateMessage("/delegate", request), {
+    text: "/delegate task=conversation",
+    draftOffset: null,
+  });
+});
+
+test("with the composer as the source, the draft is the task and instructions follow it", () => {
+  const message = buildDelegateMessage("/delegate", {
+    ...request,
+    source: "composer",
+    settingsText: "passes=3",
+    draft: "Add retry to sync",
+    instructions: "Keep the change small",
+  });
+  assert.equal(
+    message.text,
+    "/delegate passes=3\n\nAdd retry to sync\n\nExtra instructions:\nKeep the change small",
+  );
+  assert.equal(message.text.slice(message.draftOffset!, message.draftOffset! + 3), "Add");
+});
+
+test("a file or bb task is named in task=, and the draft and instructions become extra instructions", () => {
+  const file = buildDelegateMessage("/delegate", {
+    ...request,
+    source: "file",
+    reference: "docs/my plan.md",
+    draft: "See @notes",
+    instructions: "Skip the UI",
+  });
+  assert.equal(
+    file.text,
+    '/delegate task="docs/my plan.md"\n\nExtra instructions:\nSee @notes\n\nSkip the UI',
+  );
+  assert.equal(file.text.slice(file.draftOffset!, file.draftOffset! + 3), "See");
+
+  const task = buildDelegateMessage("/delegate", {
+    ...request,
+    source: "task",
+    reference: " DOC-12 ",
+    instructions: "Use the existing client",
+  });
+  assert.deepEqual(task, {
+    text: "/delegate task=DOC-12\n\nExtra instructions:\nUse the existing client",
+    draftOffset: null,
+  });
+});
+
+test("a request without what its source needs is refused", () => {
+  assert.equal(checkDelegateRequest({ source: "conversation", reference: "", draft: "" }), null);
+  assert.match(checkDelegateRequest({ source: "composer", reference: "", draft: " " }) ?? "", /Type the task/);
+  assert.match(checkDelegateRequest({ source: "file", reference: "", draft: "" }) ?? "", /path/);
+  assert.match(checkDelegateRequest({ source: "task", reference: "docs/x.md", draft: "" }) ?? "", /DOC-12/);
+  assert.equal(checkDelegateRequest({ source: "task", reference: "DOC-12", draft: "" }), null);
+});
