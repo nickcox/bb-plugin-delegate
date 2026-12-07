@@ -105,7 +105,7 @@ export const DEFAULT_SETTINGS: DelegateSettings = {
 /** True when a profile has no values of its own and uses the thread's model. */
 export function isSameAsThread(values: DelegateSettings, role: ProfileRole): boolean {
   const keys = PROFILE_KEYS[role];
-  return values[keys.provider] === "" || values[keys.model] === "";
+  return Object.values(keys).every((key) => values[key] === "");
 }
 
 /** A profile as text, such as `codex/gpt-6.2-sol · medium`. */

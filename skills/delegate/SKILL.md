@@ -11,7 +11,9 @@ You are the supervisor. Child threads do the work; you plan, brief, review, deci
 
 Before planning, run `bb delegate settings --json` from this thread. Its `values` are the saved settings for this run: the user's values for this thread, then for this project, then for all projects. Values in the user's request, in plain words or as `key=value`, take precedence over them.
 
-Its `profiles` give the provider, model and reasoning level to spawn each role with (`implement`, `investigate`, `review`). A profile with no saved values uses this thread's own provider and model, and is marked `sameAsThread`. Use `profiles` rather than the raw profile values, which are empty in that case. In a request, a profile value of `same` (for example `provider=same model=same`) means this thread's own for that run.
+Its `profiles` give the provider, model and reasoning level to spawn each role with (`implement`, `investigate`, `review`). Each role has an `issue` field. If it is not `null` for a role you need, stop before spawning that role, tell the user the issue and ask what to use. Check the implementer or investigator before spawning the first child, and check the reviewer if you decide to request independent review.
+
+A profile uses this thread's own settings only when all three values are empty, and is marked `sameAsThread`. Use `profiles` rather than the raw profile values, which are empty in that case. In a request, use `same` for all three keys (for example `provider=same model=same reasoning=same`) to use this thread's own settings for that run.
 
 | Setting | Meaning |
 | --- | --- |
@@ -35,7 +37,7 @@ Three settings exist only in the request:
 
 If the request names a different provider, model or reasoning level, check it exists with `bb provider models <provider> --json` before spawning. Do not guess model IDs or substitute a different model; if a profile's provider or model is unavailable, stop and ask rather than use another.
 
-If the user asks you to change a saved setting ("use Claude for this project from now on"), use `bb delegate set <key> <value> --level thread|project|global`, or `bb delegate unset <key> --level ...` to go back to the level below. Set a profile value to `same` to use the supervisor thread's own. Change saved settings only when asked; a value given for one run belongs in that run only.
+If the user asks you to change a saved setting ("use Claude for this project from now on"), use `bb delegate set <key> <value> --level thread|project|global`, or `bb delegate unset <key> --level ...` to go back to the level below or to the plugin default at the global level. Set all three profile values to `same` to use the supervisor thread's own. The CLI checks provider IDs and warns if a profile is incomplete or the model does not match the provider. The user can also edit all three values together in the Delegate settings form. Change saved settings only when asked; a value given for one run belongs in that run only.
 
 Invoking this skill authorises spawning child threads and worktrees, sending them messages, and committing on their worktree branches. It does not authorise landing work: do that only when `land` is `ff` or `pr`.
 

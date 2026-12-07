@@ -1,11 +1,33 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import {
   createFakePluginHost,
   makePluginAgentConfigurationContext,
   makeThreadResponse,
 } from "@get-bb/plugin-sdk/testing";
 import plugin, { type SettingsView } from "../server.ts";
+
+type Models = Awaited<ReturnType<BbPluginApi["sdk"]["providers"]["models"]>>;
+const providerIds = ["claude-code", "codex", "pi", "unavailable", "offline"];
+const modelIds: Record<string, string> = {
+  "claude-code": "claude-opus-5-5",
+  codex: "gpt-6.2-astra",
+  pi: "openai-codex/gpt-6.2-sol",
+};
+
+function providerModels({ providerId = "claude-code" }: { providerId?: string }): Partial<Models> {
+  if (providerId === "offline") throw new Error("Provider is offline");
+  const model = modelIds[providerId];
+  return {
+    providers: providerIds.map((id) => ({ id, available: true })) as Models["providers"],
+    models: model === undefined ? [] : [{ id: `catalogue-${model}`, model }] as Models["models"],
+    selectedOnlyModels: [],
+    modelLoadError: providerId === "unavailable"
+      ? { providerId, code: "auth_required", detail: null }
+      : null,
+  };
+}
 
 /** A fake host with one project and in-memory thread metadata. */
 async function setUp() {
@@ -15,6 +37,10 @@ async function setUp() {
     // The skill in skills/delegate/, which the real host reads from the manifest.
     agentSkillIds: ["delegate"],
     sdk: {
+      providers: {
+        catalog: async () => providerIds.map((id) => ({ id })),
+        models: async (args: { providerId?: string }) => providerModels(args),
+      },
       threads: {
         get: async ({ threadId }: { threadId: string }) =>
           makeThreadResponse({
@@ -49,16 +75,16 @@ async function setUp() {
     } as never,
   });
   await plugin(bb);
-  return harness;
+  return Object.assign(harness, { kv: bb.storage.kv });
 }
 
 async function settingsFor(
-  harness: Awaited<ReturnType<typeof setUp>>,
+  harness: Pick<Awaited<ReturnType<typeof setUp>>, "behavior">,
   ctx: { threadId?: string; projectId?: string },
 ) {
   const result = await harness.behavior.runCli(["settings", "--json"], ctx);
   assert.equal(result.exitCode, 0, result.stderr);
-  return JSON.parse(result.stdout ?? "");
+  return JSON.parse(result.stdout ?? "") as SettingsView;
 }
 
 test("a fresh install has delegation off and profiles that use the thread's own model", async () => {
@@ -72,6 +98,7 @@ test("a fresh install has delegation off and profiles that use the thread's own 
     model: "claude-opus-5-5",
     reasoning: "high",
     sameAsThread: true,
+    issue: null,
   });
   assert.equal(view.values.passes, 5);
   assert.equal(view.values.land, "none");
@@ -114,19 +141,25 @@ test("a project value applies to every thread in the project; a thread value onl
 });
 
 test("changing the value for all projects and removing it restores the default", async () => {
-  const harness = await setUp();
-  let result = await harness.behavior.runCli(
+  const original = await setUp();
+  let result = await original.behavior.runCli(
     ["set", "model", "gpt-6.2-astra", "--level", "global"],
     {},
   );
   assert.equal(result.exitCode, 0, result.stderr);
+  assert.match(result.stdout ?? "", /Warning \(implement\): Choose a provider, model and reasoning level/);
+  assert.deepEqual(await original.kv.get("global"), { model: "gpt-6.2-astra" });
+  const { bb, harness } = await original.lifecycle.reload(plugin);
   assert.equal((await settingsFor(harness, {})).values.model, "gpt-6.2-astra");
+  const view = (await harness.behavior.callRpc("settings_get", {})) as SettingsView;
+  assert.equal(view.values.model, "gpt-6.2-astra");
   result = await harness.behavior.runCli(
     ["unset", "model", "--level", "global"],
     {},
   );
   assert.equal(result.exitCode, 0, result.stderr);
   assert.equal((await settingsFor(harness, {})).values.model, "");
+  assert.equal(await bb.storage.kv.get("global"), undefined);
   await harness.lifecycle.dispose();
 });
 
@@ -191,12 +224,16 @@ test("the settings page can save and clear a global profile without a thread or 
   const initial = await read();
   assert.equal(initial.threadId, null);
   assert.equal(initial.projectId, null);
-  assert.equal(initial.profiles, null);
+  assert.equal(initial.profiles.review.sameAsThread, true);
+  assert.equal(initial.profiles.review.issue, null);
 
   for (const set of [selected, empty]) {
     const before = harness.inspection.realtimeSignals.length;
     await harness.behavior.callRpc("settings_update", { level: "global", set });
-    assert.deepEqual((await read()).levels.global, { ...initial.levels.global, ...set });
+    assert.deepEqual(await harness.kv.get("global"), set);
+    const view = await read();
+    assert.deepEqual(view.levels.global, { ...initial.levels.global, ...set });
+    assert.equal(view.profiles.review.issue, null);
     assert.ok(
       harness.inspection.realtimeSignals.slice(before).some(
         ({ channel, payload }) =>
@@ -208,6 +245,101 @@ test("the settings page can save and clear a global profile without a thread or 
 
   const thread = await settingsFor(harness, { threadId: "thr_1" });
   assert.equal(thread.profiles.review.sameAsThread, true);
+});
+
+test("settings report provider and model issues at the level being viewed", async (t) => {
+  const harness = await setUp();
+  t.after(() => harness.lifecycle.dispose());
+  const pi = { provider: "pi", model: "openai-codex/gpt-6.2-sol", reasoning: "medium" };
+  await harness.behavior.callRpc("settings_update", { level: "global", set: pi });
+  const global = await settingsFor(harness, {});
+  assert.deepEqual(global.profiles.implement, { ...pi, sameAsThread: false, issue: null });
+
+  const target = { threadId: "thr_1" };
+  const set = await harness.behavior.runCli(
+    ["set", "model", "gpt-6.2-astra", "--level", "project"],
+    target,
+  );
+  const warning = /"gpt-6\.2-astra" isn't offered by "pi"/;
+  assert.equal(set.exitCode, 0, set.stderr);
+  assert.match(set.stdout ?? "", warning);
+  const text = await harness.behavior.runCli(["settings"], target);
+  assert.match(text.stdout ?? "", warning);
+  assert.match((await settingsFor(harness, target)).profiles.implement.issue ?? "", warning);
+
+  const view = (await harness.behavior.callRpc("settings_update", {
+    ...target,
+    level: "thread",
+    set: {
+      model: pi.model,
+      investigateReasoning: "high",
+      reviewProvider: "codex",
+      reviewModel: "gpt-6.2-astra",
+    },
+  })) as SettingsView;
+  assert.equal(view.profiles.implement.issue, null);
+  assert.equal(view.profileIssues.global.implement, null);
+  assert.match(view.profileIssues.project.implement ?? "", warning);
+  assert.equal(view.profiles.investigate.sameAsThread, false);
+  assert.match(view.profiles.investigate.issue ?? "", /Choose a provider, model and reasoning/);
+  assert.match(view.profiles.review.issue ?? "", /Choose a provider, model and reasoning/);
+});
+
+test("a catalogue refresh checks exact model names and ignores failed model discovery", async (t) => {
+  const harness = await setUp();
+  t.after(() => harness.lifecycle.dispose());
+  const update = async (set: object) => (await harness.behavior.callRpc("settings_update", {
+    level: "global",
+    set,
+  })) as SettingsView;
+  const view = await update({
+    provider: "pi", model: "gpt-6.2-sol", reasoning: "medium",
+    investigateProvider: "unavailable", investigateModel: "unknown-model", investigateReasoning: "high",
+    reviewProvider: "offline", reviewModel: "unknown-model", reviewReasoning: "high",
+  });
+  assert.match(view.profiles.implement.issue ?? "", /"gpt-6\.2-sol" isn't offered by "pi"/);
+  assert.equal(view.profiles.investigate.issue, null);
+  assert.equal(view.profiles.review.issue, null);
+
+  harness.inspection.sdk.stub("providers.models", async (args: { providerId?: string }) => {
+    const response = providerModels(args);
+    return args.providerId === "pi" ? {
+      ...response,
+      models: [],
+      selectedOnlyModels: [{ id: "other-id", model: "gpt-6.2-sol" }],
+    } : response;
+  });
+  assert.equal((await settingsFor(harness, {})).profiles.implement.issue, null);
+});
+
+test("an unknown provider in saved settings is flagged", async (t) => {
+  const harness = await setUp();
+  t.after(() => harness.lifecycle.dispose());
+  const view = (await harness.behavior.callRpc("settings_update", {
+    level: "global",
+    set: { provider: "not-a-provider", model: "gpt-6.2-astra", reasoning: "high" },
+  })) as SettingsView;
+  assert.match(view.profiles.implement.issue ?? "", /Unknown provider "not-a-provider"/);
+});
+
+test("the CLI refuses unknown provider IDs for every role without saving them", async (t) => {
+  const harness = await setUp();
+  t.after(() => harness.lifecycle.dispose());
+  for (const key of ["provider", "investigateProvider", "reviewProvider"] as const) {
+    const result = await harness.behavior.runCli(
+      ["set", key, "not-a-provider", "--level", "global"],
+      {},
+    );
+    assert.notEqual(result.exitCode, 0);
+    assert.match(result.stderr ?? "", /Unknown provider "not-a-provider"/);
+    assert.equal((await settingsFor(harness, {})).values[key], "");
+  }
+  const result = await harness.behavior.runCli(
+    ["set", "provider", "offline", "--level", "global"],
+    {},
+  );
+  assert.equal(result.exitCode, 0, result.stderr);
+  assert.equal((await settingsFor(harness, {})).values.provider, "offline");
 });
 
 function context(overrides: {
@@ -250,6 +382,22 @@ test("top-level threads are asked to delegate; implementer threads and side chat
   );
   assert.equal(sideChat?.instructions ?? null, null);
   await harness.lifecycle.dispose();
+});
+
+test("startup restores the global configure cache and refreshes saved providers", async (t) => {
+  const original = await setUp();
+  await original.kv.set("global", {
+    delegation: "strict",
+    provider: "pi",
+    model: "openai-codex/gpt-6.2-sol",
+    reasoning: "medium",
+  });
+  const { harness } = await original.lifecycle.reload(plugin);
+  t.after(() => harness.lifecycle.dispose());
+  assert.equal(harness.inspection.sdk.callsTo("providers.models").length, 1);
+  const configured = await harness.behavior.resolveAgentConfiguration(context({}));
+  assert.match(configured?.instructions ?? "", /strict/);
+  assert.equal(harness.inspection.sdk.callsTo("providers.models").length, 1);
 });
 
 test("the delegation policy follows project and thread settings", async () => {

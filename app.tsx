@@ -6,7 +6,7 @@
 //   its project
 // - a Delegate button, `+` menu row and send menu row in the composer, which
 //   send the draft as `/delegate <task>`, with any values changed for this run
-// - sections on the plugin's settings page for the profiles for all projects
+// - sections on the plugin's settings page for settings for all projects
 //   and for project overrides
 import {
   useCallback,
@@ -30,6 +30,7 @@ import {
 } from "@get-bb/plugin-sdk/app";
 import type { SettingsView, rpcContract } from "./server.ts";
 import {
+  DEFAULT_SETTINGS,
   LAND_VALUES,
   LEVEL_LABELS,
   MAX_PARALLEL,
@@ -307,11 +308,13 @@ function ProfilePicker({
   values,
   onChange,
   composerSelection,
+  issue,
 }: {
   role: ProfileRole;
   values: DelegateSettings;
   onChange: (set: Overrides) => void;
   composerSelection?: PluginComposerApi["selection"];
+  issue: string | null;
 }) {
   const [draft, setDraft] =
     useState<ExperimentalProviderModelPickerValue | null>(null);
@@ -329,35 +332,49 @@ function ProfilePicker({
     } as Overrides);
   };
 
-  if (draft === null && isSameAsThread(values, role)) {
+  const sameAsThread = (
+    <Button
+      variant="ghost"
+      size="sm"
+      className="h-7 px-2 text-xs"
+      aria-label="Use this thread's own model"
+      onClick={() => set("", "", "")}
+    >
+      Same as thread
+    </Button>
+  );
+  const usesThread = isSameAsThread(values, role);
+  if (draft === null && (usesThread || issue !== null)) {
     const canChoose =
-      composerSelection === undefined ||
+      issue !== null || composerSelection === undefined ||
       (composerSelection?.providerId !== undefined &&
         composerSelection.model !== undefined);
     return (
-      <Button
-        variant="ghost"
-        size="sm"
-        className="h-8 px-2 text-sm"
-        disabled={!canChoose}
-        aria-label="Same as this thread; choose a model"
-        onClick={() => {
-          if (composerSelection === undefined) {
-            // With no composer, bb resolves its defaults. Keep them local
-            // until the user confirms the model.
-            setDraft({ providerId: "", model: "", reasoningLevel: "" });
-          } else if (composerSelection !== null) {
-            set(
-              composerSelection.providerId ?? "",
-              composerSelection.model ?? "",
-              composerSelection.reasoningLevel ?? "",
-            );
-          }
-        }}
-      >
-        Same as this thread
-        <Icon name="ChevronDown" className="size-3.5" />
-      </Button>
+      <>
+        <Button
+          variant="ghost"
+          size="sm"
+          className="h-8 px-2 text-sm"
+          disabled={!canChoose}
+          aria-label={usesThread ? "Same as this thread; choose a model" : "Choose a model"}
+          onClick={() => {
+            if (issue !== null || composerSelection === undefined) {
+              // Keep bb's defaults local until the user confirms the model.
+              setDraft({ providerId: "", model: "", reasoningLevel: "" });
+            } else if (composerSelection !== null) {
+              set(
+                composerSelection.providerId ?? "",
+                composerSelection.model ?? "",
+                composerSelection.reasoningLevel ?? "",
+              );
+            }
+          }}
+        >
+          {usesThread ? "Same as this thread" : "Choose a model"}
+          <Icon name="ChevronDown" className="size-3.5" />
+        </Button>
+        {usesThread ? null : sameAsThread}
+      </>
     );
   }
   return (
@@ -377,24 +394,14 @@ function ProfilePicker({
             : setDraft
         }
       />
-      {draft === null ? (
-        <Button
-          variant="ghost"
-          size="sm"
-          className="h-7 px-2 text-xs"
-          aria-label="Use this thread's own model"
-          onClick={() => set("", "", "")}
-        >
-          Same as thread
-        </Button>
-      ) : (
+      {draft === null ? sameAsThread : (
         <>
           <Button variant="ghost" size="sm" onClick={() => setDraft(null)}>
             Cancel
           </Button>
           <Button
             size="sm"
-            disabled={draft.providerId === "" || draft.model === ""}
+            disabled={draft.providerId === "" || draft.model === "" || draft.reasoningLevel === ""}
             onClick={() => {
               set(draft.providerId, draft.model, draft.reasoningLevel);
               setDraft(null);
@@ -442,25 +449,36 @@ function SettingsFields({
   onChange,
   sections,
   extra,
+  issues,
+  composerSelection,
+  showReviewer = values.review !== "supervisor",
   gridClassName = "divide-y divide-border",
 }: {
   values: DelegateSettings;
   onChange: (set: Overrides) => void;
   sections: readonly SettingsSection[];
   extra?: (keys: SettingKey[]) => ReactNode;
+  issues: SettingsView["profileIssues"][Level];
+  composerSelection?: PluginComposerApi["selection"];
+  showReviewer?: boolean;
   gridClassName?: string;
 }) {
-  const { selection } = useComposer();
   const profileField = (role: ProfileRole) => (
-    <Field label={PROFILE_LABELS[role]}>
-      <ProfilePicker
-        role={role}
-        values={values}
-        onChange={onChange}
-        composerSelection={selection}
-      />
-      {extra?.(profileKeys(role))}
-    </Field>
+    <div>
+      <Field label={PROFILE_LABELS[role]}>
+        <ProfilePicker
+          role={role}
+          values={values}
+          onChange={onChange}
+          composerSelection={composerSelection}
+          issue={issues[role]}
+        />
+        {extra?.(profileKeys(role))}
+      </Field>
+      {issues[role] === null ? null : (
+        <p role="alert" className="pb-1.5 text-xs text-destructive">{issues[role]}</p>
+      )}
+    </div>
   );
   const fields: Record<SettingsSection, ReactNode> = {
     delegation: (
@@ -537,7 +555,7 @@ function SettingsFields({
           />
           {extra?.(["review"])}
         </Field>
-        {values.review === "supervisor" ? null : profileField("review")}
+        {showReviewer ? profileField("review") : null}
       </>
     ),
   };
@@ -560,15 +578,15 @@ function SettingsFields({
 // --- Thread context card row and settings dialog ----------------------------
 
 /**
- * One level's settings. A value is either set at this level or comes from
- * the level below; Reset goes back to the value from the level below.
+ * One level's settings. Reset uses the value from the level below, or the
+ * plugin's default for settings for all projects.
  */
 function LevelSettings({
   level,
   settings,
   update,
 }: {
-  level: "thread" | "project";
+  level: Level;
   settings: SettingsView;
   update: Update;
 }) {
@@ -576,20 +594,25 @@ function LevelSettings({
   const below: DelegateSettings =
     level === "thread"
       ? { ...settings.levels.global, ...settings.levels.project }
-      : settings.levels.global;
-  const belowLabel = level === "thread" ? "the project" : LEVEL_LABELS.global;
+      : level === "project" ? settings.levels.global : DEFAULT_SETTINGS;
+  const resetLabel = level === "global"
+    ? "Reset to the plugin default"
+    : `Reset to the value for ${level === "thread" ? "the project" : LEVEL_LABELS.global}`;
   return (
     <SettingsFields
+      key={level}
       values={{ ...below, ...own }}
+      issues={settings.profileIssues[level]}
+      showReviewer
       sections={["delegation", "planning", "implement", "investigate", "review"]}
       onChange={(set) => void update(level, { set })}
       extra={(keys) =>
-        keys.some((key) => own[key] !== undefined) ? (
+        keys.some((key) => level === "global" ? own[key] !== below[key] : own[key] !== undefined) ? (
           <Button
             variant="ghost"
             size="sm"
             className="h-7 px-2 text-xs"
-            aria-label={`Reset to the value for ${belowLabel}`}
+            aria-label={resetLabel}
             onClick={() => void update(level, { unset: keys })}
           >
             Reset
@@ -684,7 +707,7 @@ function DelegateCardRow({
     <ThreadContextCardRow
       icon={ICON}
       label="Delegate"
-      trailing={`${settings.profiles?.implement.model || "same model"} · ${settings.values.passes}`}
+      trailing={`${settings.profiles.implement.model || "same model"} · ${settings.values.passes}`}
       title={describeSettings(settings.values)}
       onClick={() => setOpenDialogTarget({ threadId, projectId })}
     />
@@ -777,6 +800,11 @@ function DelegatePopup() {
     draft: composer.text,
   });
 
+  const savedIssue = (role: ProfileRole) =>
+    profileKeys(role).some((key) => run[key] !== undefined && run[key] !== settings.values[key])
+      ? null
+      : settings.profiles[role].issue;
+
   const send = async () => {
     setSending(true);
     setSendError(null);
@@ -853,6 +881,12 @@ function DelegatePopup() {
       <div className="mt-2">
         <SettingsFields
           values={{ ...settings.values, ...run }}
+          issues={{
+            implement: savedIssue("implement"),
+            investigate: savedIssue("investigate"),
+            review: savedIssue("review"),
+          }}
+          composerSelection={composer.selection}
           sections={POPUP_SECTIONS[kind]}
           onChange={(set) => setRun((current) => ({ ...current, ...set }))}
           gridClassName="grid gap-x-8 @2xl:grid-cols-2"
@@ -893,7 +927,7 @@ function DelegatePopup() {
 
 // --- Settings page ----------------------------------------------------------
 
-function GlobalProfilesSection() {
+function GlobalSettingsSection() {
   const { settings, error, update } = useDelegateSettings({});
   if (settings === null && error === null) {
     return <p className="text-sm text-muted-foreground">Loading settings…</p>;
@@ -904,17 +938,7 @@ function GlobalProfilesSection() {
         <p role="alert" className="text-sm text-destructive">{error}</p>
       )}
       {settings === null ? null : (
-        <div className="divide-y divide-border">
-          {(Object.keys(PROFILE_KEYS) as ProfileRole[]).map((role) => (
-            <Field key={role} label={PROFILE_LABELS[role]}>
-              <ProfilePicker
-                role={role}
-                values={settings.levels.global}
-                onChange={(set) => void update("global", { set })}
-              />
-            </Field>
-          ))}
-        </div>
+        <LevelSettings level="global" settings={settings} update={update} />
       )}
     </>
   );
@@ -1031,17 +1055,16 @@ export default definePluginApp((app) => {
     ],
   });
   app.slots.settingsSection({
-    id: "global-profiles",
-    title: "Profiles for all projects",
-    description:
-      "Choose a provider, model and reasoning level together, or use the supervisor thread's own model.",
-    component: GlobalProfilesSection,
+    id: "global-settings",
+    title: "Settings for all projects",
+    description: "These settings apply unless a project or thread has its own values.",
+    component: GlobalSettingsSection,
   });
   app.slots.settingsSection({
     id: "project-overrides",
     title: "Projects with their own values",
     description:
-      "A value set for one project takes precedence over the values above for every thread in that project.",
+      "A project's settings take precedence over the settings for all projects. Reset a project to remove its overrides.",
     component: ProjectOverridesSection,
   });
 });

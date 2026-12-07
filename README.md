@@ -19,7 +19,8 @@ A bb plugin for supervised delegation. A supervisor thread hands a coding task t
   - a "Send as delegated task" row in the send button's menu, which sends straight away with the saved settings
 
   Each sends the draft as `/delegate <changed settings>` followed by the draft as the task. With an empty draft in an existing thread, the task is the next steps agreed in that conversation.
-- **Sections on the plugin's settings page** to choose provider, model and reasoning together for each profile under **Profiles for all projects**, and to list and reset projects that have their own values. The ordinary settings form above these sections also shows the profile values as separate text fields.
+- **Settings for all projects** on the Delegate settings page. It has the same fields as the thread and project dialog, including a picker for each profile. Reset restores the plugin's default. Below the form, **Projects with their own values** lists project overrides and lets you remove them.
+- **Profile warnings** in the forms and CLI. A profile must be entirely empty to use the supervisor thread's own settings. Otherwise, choose a provider, one of its models and a reasoning level. If bb cannot fetch a provider's model list, Delegate does not warn about the model. The skill stops and asks you before spawning a role whose profile reports an issue.
 
 ## CLI
 
@@ -33,11 +34,13 @@ bb delegate unset <key> --level thread|project|global [--thread <id>] [--project
 
 Run from a thread, the commands use that thread and its project. `--project` on its own means the project rather than the calling thread. Keys are listed under Saved settings above; `passes` takes 1–20.
 
+`settings --json` reports a warning in `profiles.<role>.issue`, or `null` if there is no warning. `set` rejects unknown provider IDs, but saves one key at a time even if the profile is incomplete or the model does not match the provider. It reports the issue so you can correct the other keys.
+
 ## Where values are stored
 
 | Level | Storage |
 | --- | --- |
-| All projects | The plugin's settings (Settings → Installed plugins → Delegate, or `bb plugin config delegate`) |
+| All projects | The plugin's key-value storage, under `global` (Settings → Installed plugins → Delegate) |
 | One project | The plugin's key-value storage, under `project:<project-id>` |
 | One thread | The thread's plugin metadata, under the `delegate` namespace |
 
