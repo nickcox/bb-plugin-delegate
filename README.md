@@ -19,7 +19,7 @@ A bb plugin for supervised delegation. A supervisor thread hands a coding task t
   - a "Send as delegated task" row in the send button's menu, which sends straight away with the saved settings
 
   Each sends the draft as `/delegate <changed settings>` followed by the draft as the task. With an empty draft in an existing thread, the task is the next steps agreed in that conversation.
-- **A section on the plugin's settings page** listing projects that have their own values, with a button to reset each one. The values for all projects are the plugin's ordinary settings above it.
+- **Sections on the plugin's settings page** to choose provider, model and reasoning together for each profile under **Profiles for all projects**, and to list and reset projects that have their own values. The ordinary settings form above these sections also shows the profile values as separate text fields.
 
 ## CLI
 

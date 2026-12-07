@@ -6,7 +6,8 @@
 //   its project
 // - a Delegate button, `+` menu row and send menu row in the composer, which
 //   send the draft as `/delegate <task>`, with any values changed for this run
-// - a section on the plugin's settings page listing project overrides
+// - sections on the plugin's settings page for the profiles for all projects
+//   and for project overrides
 import {
   useCallback,
   useEffect,
@@ -23,6 +24,7 @@ import {
   useComposer,
   useRealtime,
   useRpc,
+  type ExperimentalProviderModelPickerValue,
   type ExperimentalThreadContextCardProps,
   type PluginComposerApi,
 } from "@get-bb/plugin-sdk/app";
@@ -99,11 +101,12 @@ type Update = (
   change: { set?: Overrides; unset?: SettingKey[] },
 ) => Promise<void>;
 
-/** The settings for a thread or project, refreshed after any change. */
+/** The settings for a target (no ids for global), refreshed after any change. */
 function useDelegateSettings(target: Target | null) {
   const rpc = useRpc<typeof rpcContract>();
   const [settings, setSettings] = useState<SettingsView | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const hasTarget = target !== null;
   const threadId = target?.threadId;
   const projectId = target?.projectId;
   // RPC input must be plain JSON, so leave out a missing id instead of
@@ -118,12 +121,12 @@ function useDelegateSettings(target: Target | null) {
   const report = (cause: unknown) =>
     setError(cause instanceof Error ? cause.message : String(cause));
   const refetch = useCallback(() => {
-    if (threadId === undefined && projectId === undefined) return;
+    if (!hasTarget) return;
     rpc.call("settings_get", ids).then((result) => {
       setSettings(result);
       setError(null);
     }, report);
-  }, [rpc, ids, threadId, projectId]);
+  }, [rpc, ids, hasTarget]);
   useEffect(refetch, [refetch]);
   useRealtime("settings-changed", refetch);
 
@@ -298,33 +301,39 @@ function WholeNumberInput({
   );
 }
 
-/**
- * Provider, model and reasoning for one role, edited with bb's picker. An
- * empty profile uses the supervisor thread's own model; choosing a model
- * starts from the composer's current selection.
- */
+/** Provider, model and reasoning for one role, edited with bb's picker. */
 function ProfilePicker({
   role,
   values,
   onChange,
+  composerSelection,
 }: {
   role: ProfileRole;
   values: DelegateSettings;
   onChange: (set: Overrides) => void;
+  composerSelection?: PluginComposerApi["selection"];
 }) {
-  const composer = useComposer();
+  const [draft, setDraft] =
+    useState<ExperimentalProviderModelPickerValue | null>(null);
   const keys = PROFILE_KEYS[role];
-  const set = (provider: string, model: string, reasoning: string) =>
+  const set = (provider: string, model: string, reasoning: string) => {
+    if (
+      provider === values[keys.provider] &&
+      model === values[keys.model] &&
+      reasoning === values[keys.reasoning]
+    ) return;
     onChange({
       [keys.provider]: provider,
       [keys.model]: model,
       [keys.reasoning]: reasoning,
     } as Overrides);
+  };
 
-  if (isSameAsThread(values, role)) {
-    const selection = composer.selection;
+  if (draft === null && isSameAsThread(values, role)) {
     const canChoose =
-      selection?.providerId !== undefined && selection.model !== undefined;
+      composerSelection === undefined ||
+      (composerSelection?.providerId !== undefined &&
+        composerSelection.model !== undefined);
     return (
       <Button
         variant="ghost"
@@ -332,13 +341,19 @@ function ProfilePicker({
         className="h-8 px-2 text-sm"
         disabled={!canChoose}
         aria-label="Same as this thread; choose a model"
-        onClick={() =>
-          set(
-            selection?.providerId ?? "",
-            selection?.model ?? "",
-            selection?.reasoningLevel ?? "",
-          )
-        }
+        onClick={() => {
+          if (composerSelection === undefined) {
+            // With no composer, bb resolves its defaults. Keep them local
+            // until the user confirms the model.
+            setDraft({ providerId: "", model: "", reasoningLevel: "" });
+          } else if (composerSelection !== null) {
+            set(
+              composerSelection.providerId ?? "",
+              composerSelection.model ?? "",
+              composerSelection.reasoningLevel ?? "",
+            );
+          }
+        }}
       >
         Same as this thread
         <Icon name="ChevronDown" className="size-3.5" />
@@ -349,27 +364,55 @@ function ProfilePicker({
     <>
       <ProviderModelPicker
         align="end"
-        value={{
-          providerId: values[keys.provider] as string,
-          model: values[keys.model] as string,
-          reasoningLevel: values[keys.reasoning] as string,
-        }}
-        onChange={(next) =>
-          set(next.providerId, next.model, next.reasoningLevel)
+        value={
+          draft ?? {
+            providerId: values[keys.provider],
+            model: values[keys.model],
+            reasoningLevel: values[keys.reasoning],
+          }
+        }
+        onChange={
+          draft === null
+            ? (next) => set(next.providerId, next.model, next.reasoningLevel)
+            : setDraft
         }
       />
-      <Button
-        variant="ghost"
-        size="sm"
-        className="h-7 px-2 text-xs"
-        aria-label="Use this thread's own model"
-        onClick={() => set("", "", "")}
-      >
-        Same as thread
-      </Button>
+      {draft === null ? (
+        <Button
+          variant="ghost"
+          size="sm"
+          className="h-7 px-2 text-xs"
+          aria-label="Use this thread's own model"
+          onClick={() => set("", "", "")}
+        >
+          Same as thread
+        </Button>
+      ) : (
+        <>
+          <Button variant="ghost" size="sm" onClick={() => setDraft(null)}>
+            Cancel
+          </Button>
+          <Button
+            size="sm"
+            disabled={draft.providerId === "" || draft.model === ""}
+            onClick={() => {
+              set(draft.providerId, draft.model, draft.reasoningLevel);
+              setDraft(null);
+            }}
+          >
+            Save
+          </Button>
+        </>
+      )}
     </>
   );
 }
+
+const PROFILE_LABELS: Record<ProfileRole, string> = {
+  implement: "Implementer",
+  investigate: "Investigator",
+  review: "Reviewer",
+};
 
 const profileKeys = (role: ProfileRole): SettingKey[] =>
   Object.values(PROFILE_KEYS[role]);
@@ -407,6 +450,18 @@ function SettingsFields({
   extra?: (keys: SettingKey[]) => ReactNode;
   gridClassName?: string;
 }) {
+  const { selection } = useComposer();
+  const profileField = (role: ProfileRole) => (
+    <Field label={PROFILE_LABELS[role]}>
+      <ProfilePicker
+        role={role}
+        values={values}
+        onChange={onChange}
+        composerSelection={selection}
+      />
+      {extra?.(profileKeys(role))}
+    </Field>
+  );
   const fields: Record<SettingsSection, ReactNode> = {
     delegation: (
       <Field label="Delegate by default">
@@ -422,10 +477,7 @@ function SettingsFields({
     ),
     implement: (
       <>
-        <Field label="Implementer">
-          <ProfilePicker role="implement" values={values} onChange={onChange} />
-          {extra?.(profileKeys("implement"))}
-        </Field>
+        {profileField("implement")}
         <Field label="Most fix passes">
           <WholeNumberInput
             label="Most fix passes"
@@ -472,12 +524,7 @@ function SettingsFields({
         </Field>
       </>
     ),
-    investigate: (
-      <Field label="Investigator">
-        <ProfilePicker role="investigate" values={values} onChange={onChange} />
-        {extra?.(profileKeys("investigate"))}
-      </Field>
-    ),
+    investigate: profileField("investigate"),
     review: (
       <>
         <Field label="Independent review">
@@ -490,12 +537,7 @@ function SettingsFields({
           />
           {extra?.(["review"])}
         </Field>
-        {values.review === "supervisor" ? null : (
-          <Field label="Reviewer">
-            <ProfilePicker role="review" values={values} onChange={onChange} />
-            {extra?.(profileKeys("review"))}
-          </Field>
-        )}
+        {values.review === "supervisor" ? null : profileField("review")}
       </>
     ),
   };
@@ -849,7 +891,34 @@ function DelegatePopup() {
   );
 }
 
-// --- Settings page: project overrides ---------------------------------------
+// --- Settings page ----------------------------------------------------------
+
+function GlobalProfilesSection() {
+  const { settings, error, update } = useDelegateSettings({});
+  if (settings === null && error === null) {
+    return <p className="text-sm text-muted-foreground">Loading settings…</p>;
+  }
+  return (
+    <>
+      {error === null ? null : (
+        <p role="alert" className="text-sm text-destructive">{error}</p>
+      )}
+      {settings === null ? null : (
+        <div className="divide-y divide-border">
+          {(Object.keys(PROFILE_KEYS) as ProfileRole[]).map((role) => (
+            <Field key={role} label={PROFILE_LABELS[role]}>
+              <ProfilePicker
+                role={role}
+                values={settings.levels.global}
+                onChange={(set) => void update("global", { set })}
+              />
+            </Field>
+          ))}
+        </div>
+      )}
+    </>
+  );
+}
 
 function ProjectOverridesSection() {
   const rpc = useRpc<typeof rpcContract>();
@@ -960,6 +1029,13 @@ export default definePluginApp((app) => {
           }),
       },
     ],
+  });
+  app.slots.settingsSection({
+    id: "global-profiles",
+    title: "Profiles for all projects",
+    description:
+      "Choose a provider, model and reasoning level together, or use the supervisor thread's own model.",
+    component: GlobalProfilesSection,
   });
   app.slots.settingsSection({
     id: "project-overrides",

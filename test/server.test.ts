@@ -5,7 +5,7 @@ import {
   makePluginAgentConfigurationContext,
   makeThreadResponse,
 } from "@get-bb/plugin-sdk/testing";
-import plugin from "../server.ts";
+import plugin, { type SettingsView } from "../server.ts";
 
 /** A fake host with one project and in-memory thread metadata. */
 async function setUp() {
@@ -175,6 +175,39 @@ test("the UI's RPC methods read and change the same values as the CLI", async ()
     { projectId: "proj_a", name: "Alpha", overrides: { split: "off" } },
   ]);
   await harness.lifecycle.dispose();
+});
+
+test("the settings page can save and clear a global profile without a thread or project", async (t) => {
+  const harness = await setUp();
+  t.after(() => harness.lifecycle.dispose());
+  const read = async () =>
+    (await harness.behavior.callRpc("settings_get", {})) as SettingsView;
+  const empty = { reviewProvider: "", reviewModel: "", reviewReasoning: "" };
+  const selected = {
+    reviewProvider: "codex",
+    reviewModel: "gpt-6.2-astra",
+    reviewReasoning: "medium",
+  };
+  const initial = await read();
+  assert.equal(initial.threadId, null);
+  assert.equal(initial.projectId, null);
+  assert.equal(initial.profiles, null);
+
+  for (const set of [selected, empty]) {
+    const before = harness.inspection.realtimeSignals.length;
+    await harness.behavior.callRpc("settings_update", { level: "global", set });
+    assert.deepEqual((await read()).levels.global, { ...initial.levels.global, ...set });
+    assert.ok(
+      harness.inspection.realtimeSignals.slice(before).some(
+        ({ channel, payload }) =>
+          channel === "settings-changed" &&
+          (payload as { level?: string })?.level === "global",
+      ),
+    );
+  }
+
+  const thread = await settingsFor(harness, { threadId: "thr_1" });
+  assert.equal(thread.profiles.review.sameAsThread, true);
 });
 
 function context(overrides: {
