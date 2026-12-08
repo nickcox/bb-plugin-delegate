@@ -76,6 +76,40 @@ test("CLI values are checked against each setting's rules", () => {
   });
 });
 
+test("tracker settings default to automatic selection and updates, with no guide", () => {
+  assert.equal(DEFAULT_SETTINGS.tracker, "auto");
+  assert.equal(DEFAULT_SETTINGS.trackerUpdates, "auto");
+  assert.equal(DEFAULT_SETTINGS.trackerGuide, "");
+});
+
+test("tracker settings accept the listed values and preserve paths for the supervisor", () => {
+  for (const tracker of ["auto", "none", "bb-tasks", "taskmd", "custom"]) {
+    assert.deepEqual(parseSettingValue("tracker", tracker), { ok: true, value: { tracker } });
+  }
+  for (const trackerUpdates of ["auto", "on", "off"]) {
+    assert.deepEqual(parseSettingValue("trackerUpdates", trackerUpdates), {
+      ok: true, value: { trackerUpdates },
+    });
+  }
+  for (const trackerGuide of ["", "same", "docs/tracker guide.md", "~/tracker.md", "/etc/tracker.md", "C:\\Tasks\\guide.md"]) {
+    assert.deepEqual(parseSettingValue("trackerGuide", trackerGuide), {
+      ok: true, value: { trackerGuide },
+    });
+  }
+  assert.equal(parseSettingValue("tracker", "jira").ok, false);
+  assert.equal(parseSettingValue("trackerUpdates", "yes").ok, false);
+  assert.equal(parseSettingValue("trackerGuide", "bad\0path").ok, false);
+  assert.deepEqual(readOverrides({ trackerGuide: 42 }), {});
+  assert.equal(
+    buildDelegateArguments(DEFAULT_SETTINGS, { tracker: "custom", trackerGuide: "docs/my guide.md" }, ""),
+    'tracker=custom trackerGuide="docs/my guide.md"',
+  );
+  assert.equal(
+    buildDelegateArguments({ ...DEFAULT_SETTINGS, trackerGuide: "guide.md" }, { trackerGuide: "" }, ""),
+    'trackerGuide=""',
+  );
+});
+
 test("the delegate button sends only the values that differ for this run", () => {
   assert.equal(
     buildDelegateArguments(
@@ -126,7 +160,7 @@ test("with the composer as the source, the draft is the task and instructions fo
   assert.equal(message.text.slice(message.draftOffset!, message.draftOffset! + 3), "Add");
 });
 
-test("a file or bb task is named in task=, and the draft and instructions become extra instructions", () => {
+test("a file or tracker task is named in task=, and the draft and instructions become extra instructions", () => {
   const file = buildDelegateMessage("/delegate", {
     ...request,
     source: "file",
@@ -156,8 +190,17 @@ test("a request without what its source needs is refused", () => {
   assert.equal(checkDelegateRequest({ source: "conversation", reference: "", draft: "" }), null);
   assert.match(checkDelegateRequest({ source: "composer", reference: "", draft: " " }) ?? "", /Type the task/);
   assert.match(checkDelegateRequest({ source: "file", reference: "", draft: "" }) ?? "", /path/);
-  assert.match(checkDelegateRequest({ source: "task", reference: "docs/x.md", draft: "" }) ?? "", /DOC-12/);
-  assert.equal(checkDelegateRequest({ source: "task", reference: "DOC-12", draft: "" }), null);
+  assert.match(checkDelegateRequest({ source: "task", reference: " ", draft: "" }) ?? "", /task ID/);
+});
+
+test("tracker task requests accept tracker IDs and ready-work selectors", () => {
+  for (const reference of ["DOC-12", "001", "next", "next:001"]) {
+    assert.equal(checkDelegateRequest({ source: "task", reference, draft: "" }), null);
+    assert.equal(
+      buildDelegateMessage("/delegate", { ...request, source: "task", reference }).text,
+      `/delegate task=${reference}`,
+    );
+  }
 });
 
 test("a chosen kind is named in the request; auto leaves the choice to the supervisor", () => {

@@ -16,6 +16,9 @@ export const SETTING_KEYS = [
   "land",
   "split",
   "parallel",
+  "tracker",
+  "trackerUpdates",
+  "trackerGuide",
   "investigateProvider",
   "investigateModel",
   "investigateReasoning",
@@ -30,6 +33,8 @@ export const DELEGATION_VALUES = ["off", "prefer", "strict"] as const;
 export const LAND_VALUES = ["none", "ff", "pr"] as const;
 export const SPLIT_VALUES = ["auto", "off"] as const;
 export const REVIEW_VALUES = ["auto", "supervisor", "independent"] as const;
+export const TRACKER_VALUES = ["auto", "none", "bb-tasks", "taskmd", "custom"] as const;
+export const TRACKER_UPDATES_VALUES = ["auto", "on", "off"] as const;
 
 /** The provider, model and reasoning keys for each agent role. */
 export const PROFILE_KEYS = {
@@ -69,6 +74,9 @@ export const settingsSchema = z.object({
   land: z.enum(LAND_VALUES),
   split: z.enum(SPLIT_VALUES),
   parallel: z.number().int().min(MIN_PARALLEL).max(MAX_PARALLEL),
+  tracker: z.enum(TRACKER_VALUES),
+  trackerUpdates: z.enum(TRACKER_UPDATES_VALUES),
+  trackerGuide: z.string().trim().refine((path) => !/[\0\r\n]/.test(path)),
   investigateProvider: profileSchema,
   investigateModel: profileSchema,
   investigateReasoning: profileSchema,
@@ -93,6 +101,9 @@ export const DEFAULT_SETTINGS: DelegateSettings = {
   land: "none",
   split: "auto",
   parallel: 4,
+  tracker: "auto",
+  trackerUpdates: "auto",
+  trackerGuide: "",
   investigateProvider: "",
   investigateModel: "",
   investigateReasoning: "",
@@ -232,6 +243,12 @@ export function describeAllowed(key: SettingKey): string {
       return `delegation must be one of: ${DELEGATION_VALUES.join(", ")}`;
     case "review":
       return `review must be one of: ${REVIEW_VALUES.join(", ")}`;
+    case "tracker":
+      return `tracker must be one of: ${TRACKER_VALUES.join(", ")}`;
+    case "trackerUpdates":
+      return `trackerUpdates must be one of: ${TRACKER_UPDATES_VALUES.join(", ")}`;
+    case "trackerGuide":
+      return "trackerGuide must be a file path on one line, or empty";
     default:
       return `${key} must be a name of at most 120 characters, or "${SAME_AS_THREAD}" to use the supervisor thread's own`;
   }
@@ -251,6 +268,7 @@ export function describeSettings(values: DelegateSettings): string {
     `Investigate: ${describeProfile(values, "investigate")}`,
     `Review: ${values.review} (independent reviewer ${describeProfile(values, "review")})`,
     `Delegation: ${values.delegation}`,
+    `Tracker: ${values.tracker} (updates ${values.trackerUpdates})`,
   ].join("\n");
 }
 
@@ -288,7 +306,10 @@ export function buildDelegateArguments(
   for (const key of SETTING_KEYS) {
     const value = run[key];
     if (value !== undefined && value !== resolved[key]) {
-      parts.push(`${key}=${value === "" ? SAME_AS_THREAD : value}`);
+      const text = key === "trackerGuide" && typeof value === "string"
+        ? quoteValue(value)
+        : value === "" ? SAME_AS_THREAD : value;
+      parts.push(`${key}=${text}`);
     }
   }
   const trimmedTask = task.trim();
@@ -306,15 +327,12 @@ export type TaskSource = (typeof TASK_SOURCES)[number];
 
 export const EXTRA_INSTRUCTIONS_HEADING = "Extra instructions:";
 
-/** A bb Tasks key such as `DOC-12`. */
-const TASK_KEY_PATTERN = /^[A-Za-z][A-Za-z0-9]*-\d+$/;
-
 export interface DelegateRequest {
   /** Changed settings as `key=value` text, from `buildDelegateArguments`. */
   settingsText: string;
   kind: TaskKind;
   source: TaskSource;
-  /** The file path or bb Tasks key, for those sources. */
+  /** The file path, tracker ID or ready-work selector, for those sources. */
   reference: string;
   /** The composer draft text. */
   draft: string;
@@ -336,16 +354,14 @@ export function checkDelegateRequest(
     case "file":
       return reference === "" ? "Enter the file's path." : null;
     case "task":
-      return TASK_KEY_PATTERN.test(reference)
-        ? null
-        : "Enter a bb Tasks key, such as DOC-12.";
+      return reference === "" ? "Enter a task ID, next, or next:<goal-id>." : null;
     case "conversation":
       return null;
   }
 }
 
 function quoteValue(value: string): string {
-  return /\s|"/.test(value) ? JSON.stringify(value) : value;
+  return value === "" || /\s|"/.test(value) ? JSON.stringify(value) : value;
 }
 
 /**

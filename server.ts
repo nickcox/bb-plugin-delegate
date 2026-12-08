@@ -1,7 +1,6 @@
 // bb-plugin-delegate – backend entry.
 //
-// Stores the settings the delegate skill uses (provider, model, reasoning,
-// fix passes, landing and splitting) at three levels: all projects and one
+// Stores the settings the delegate skill uses at three levels: all projects and one
 // project (plugin key-value storage), and one thread (the thread's plugin
 // metadata). The UI reads and changes them over RPC; the
 // supervisor agent reads them with `bb delegate settings`.
@@ -502,7 +501,11 @@ export default async function plugin(bb: BbPluginApi) {
           summary: "Change one setting for a thread, a project or all projects",
           positionals: [
             keyPositional,
-            { name: "value", description: "The new value", required: true },
+            {
+              name: "value",
+              description: "The new value (for trackerGuide, a path resolved in the supervisor's repository)",
+              required: true,
+            },
           ],
           options: {
             ...targetOptions,

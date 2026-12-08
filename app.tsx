@@ -43,6 +43,8 @@ import {
   PROFILE_KEYS,
   REVIEW_VALUES,
   TASK_SOURCES,
+  TRACKER_VALUES,
+  TRACKER_UPDATES_VALUES,
   buildDelegateArguments,
   describeSettings,
   isSameAsThread,
@@ -94,6 +96,19 @@ const KIND_LABELS: Record<TaskKind, string> = {
 const SPLIT_LABELS: Record<DelegateSettings["split"], string> = {
   auto: "When parts are separate",
   off: "Never",
+};
+
+const TRACKER_LABELS: Record<DelegateSettings["tracker"], string> = {
+  auto: "Detect automatically",
+  none: "No tracker",
+  "bb-tasks": "bb Tasks",
+  taskmd: "taskmd",
+  custom: "Custom tracker",
+};
+const TRACKER_UPDATES_LABELS: Record<DelegateSettings["trackerUpdates"], string> = {
+  auto: "Use tracker default",
+  on: "Allow updates",
+  off: "Read only",
 };
 
 type Target = { threadId?: string; projectId?: string };
@@ -302,6 +317,36 @@ function WholeNumberInput({
   );
 }
 
+/** Save the path when editing finishes, not on every keystroke. */
+function TrackerGuideInput({
+  value,
+  onChange,
+}: {
+  value: string;
+  onChange: (value: string) => void;
+}) {
+  const [draft, setDraft] = useState<string | null>(null);
+  return (
+    <input
+      type="text"
+      aria-label="Custom tracker guide"
+      className={cn(controlClass, "w-64 min-w-0 max-w-full")}
+      placeholder="Path for a custom tracker"
+      value={draft ?? value}
+      onChange={(event) => setDraft(event.target.value)}
+      onBlur={() => {
+        const next = draft?.trim();
+        setDraft(null);
+        if (next !== undefined && next !== value) onChange(next);
+      }}
+      onKeyDown={(event) => {
+        stopFormSubmit(event);
+        if (event.key === "Enter") event.currentTarget.blur();
+      }}
+    />
+  );
+}
+
 /** Provider, model and reasoning for one role, edited with bb's picker. */
 function ProfilePicker({
   role,
@@ -427,6 +472,7 @@ const profileKeys = (role: ProfileRole): SettingKey[] =>
 export type SettingsSection =
   | "delegation"
   | "planning"
+  | "tasks"
   | "implement"
   | "investigate"
   | "review";
@@ -434,6 +480,7 @@ export type SettingsSection =
 const SECTION_TITLES: Record<SettingsSection, string> = {
   delegation: "Delegation",
   planning: "Planning",
+  tasks: "Tasks",
   implement: "Implementation tasks",
   investigate: "Investigation tasks",
   review: "Review",
@@ -542,6 +589,37 @@ function SettingsFields({
         </Field>
       </>
     ),
+    tasks: (
+      <>
+        <Field label="Task tracker">
+          <Select
+            label="Task tracker"
+            value={values.tracker}
+            options={TRACKER_VALUES}
+            labels={TRACKER_LABELS}
+            onChange={(tracker) => onChange({ tracker })}
+          />
+          {extra?.(["tracker"])}
+        </Field>
+        <Field label="Tracker updates">
+          <Select
+            label="Tracker updates"
+            value={values.trackerUpdates}
+            options={TRACKER_UPDATES_VALUES}
+            labels={TRACKER_UPDATES_LABELS}
+            onChange={(trackerUpdates) => onChange({ trackerUpdates })}
+          />
+          {extra?.(["trackerUpdates"])}
+        </Field>
+        <Field label="Custom tracker guide">
+          <TrackerGuideInput
+            value={values.trackerGuide}
+            onChange={(trackerGuide) => onChange({ trackerGuide })}
+          />
+          {extra?.(["trackerGuide"])}
+        </Field>
+      </>
+    ),
     investigate: profileField("investigate"),
     review: (
       <>
@@ -604,7 +682,7 @@ function LevelSettings({
       values={{ ...below, ...own }}
       issues={settings.profileIssues[level]}
       showReviewer
-      sections={["delegation", "planning", "implement", "investigate", "review"]}
+      sections={["delegation", "planning", "tasks", "implement", "investigate", "review"]}
       onChange={(set) => void update(level, { set })}
       extra={(keys) =>
         keys.some((key) => level === "global" ? own[key] !== below[key] : own[key] !== undefined) ? (
@@ -639,7 +717,7 @@ function SettingsDialog({
   const [level, setLevel] = useState<"thread" | "project">("thread");
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-lg">
+      <DialogContent className="max-h-[90vh] max-w-lg overflow-y-auto">
         <DialogHeader>
           <DialogTitle>Delegate settings</DialogTitle>
           <DialogDescription>
@@ -760,7 +838,7 @@ const SOURCE_LABELS: Record<TaskSource, string> = {
   conversation: "Next steps agreed in this conversation",
   composer: "Text in the composer",
   file: "A Markdown file",
-  task: "A bb task",
+  task: "Task tracker",
 };
 
 /** The settings that matter for each kind of task. */
@@ -850,12 +928,12 @@ function DelegatePopup() {
           />
         </Field>
         {source === "file" || source === "task" ? (
-          <Field label={source === "file" ? "Path" : "Task key"}>
+          <Field label={source === "file" ? "Path" : "Task ID or selector"}>
             <input
-              aria-label={source === "file" ? "File path" : "bb task key"}
+              aria-label={source === "file" ? "File path" : "Task ID or selector"}
               className={cn(controlClass, "w-64 min-w-0 max-w-full")}
               placeholder={
-                source === "file" ? "docs/plan.md (in the workspace)" : "DOC-12"
+                source === "file" ? "docs/plan.md (in the workspace)" : "DOC-12, next, or next:<goal-id>"
               }
               value={reference}
               onChange={(event) => setReference(event.target.value)}

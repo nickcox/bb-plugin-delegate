@@ -22,6 +22,9 @@ A profile uses this thread's own settings only when all three values are empty, 
 | `land` | What to do with accepted implementation work: `none` (leave the branch), `ff` (fast-forward the base branch), or `pr` (push and open a pull request) |
 | `split` | `auto` lets you divide the work into several tasks; `off` keeps it as one task |
 | `parallel` | Most child threads (implementers, investigators and reviewers together) running at once |
+| `tracker` | `auto` (default), `none`, `bb-tasks`, `taskmd` or `custom` |
+| `trackerUpdates` | `auto` (default: write to bb Tasks, read only for trackers that store tasks in files), `on` (allow writes) or `off` (read only) |
+| `trackerGuide` | Path to the adapter for `tracker=custom`; empty by default |
 | `investigateProvider`, `investigateModel`, `investigateReasoning` | Investigator profile (empty: this thread's own) |
 | `review` | Independent review of implementation work: `auto` (when you judge the change risky), `supervisor` (never; you review alone), `independent` (every implementation task) |
 | `reviewProvider`, `reviewModel`, `reviewReasoning` | Independent reviewer profile (empty: this thread's own) |
@@ -32,7 +35,7 @@ Three settings exist only in the request:
 | Setting | Default | Meaning |
 | --- | --- | --- |
 | `kind` | you choose | `implement` or `investigate`; see Kinds |
-| `task` | none | Where the task is: `conversation`, a file path, or a bb Tasks key (for example `DOC-12`). A value with spaces is in double quotes. See Task source |
+| `task` | none | `conversation`, a file path, a tracker ID, `next` or `next:<goal-id>`. Put values with spaces in double quotes; see Task source |
 | `base` | the current branch | Branch each worktree starts from |
 
 If the request names a different provider, model or reasoning level, check it exists with `bb provider models <provider> --json` before spawning. Do not guess model IDs or substitute a different model; if a profile's provider or model is unavailable, stop and ask rather than use another.
@@ -52,15 +55,54 @@ If the request names `kind`, use it. Otherwise choose: implement when the task a
 
 Take the task from the first of these that applies:
 
-1. `task=conversation` – the next steps agreed in this conversation (see 5).
-2. `task=<path>` – read the file. A relative path is relative to the current workspace.
-3. `task=<key>` – read the bb Tasks task with `bb tasks show <key> --json`, including its comments.
-4. Task text in the request – use it.
-5. No task given – the task is the next steps agreed in this conversation. Use what was agreed, not ideas that were discussed and set aside. If the conversation has been compacted and a detail you need is no longer clear, or nothing was clearly agreed, stop and ask.
+1. `task=conversation` – the next steps agreed in this conversation (see 6).
+2. `task=<path>` – if the value names an existing file, read it as a file, not a tracker task. A relative path is relative to the current workspace.
+3. `task=next` or `task=next:<goal-id>` – list ready tasks in the project or under the named goal. Work through them under Parallel work and the `parallel` limit, and report per task. Skip tasks already in progress unless named explicitly. Recheck readiness as work finishes; do not pick the same task twice in one run. If nothing is ready, say so.
+4. `task=<id>` – read one task from the project's tracker (for example `DOC-12` in bb Tasks).
+5. Task text in the request – use it.
+6. No task given – the task is the next steps agreed in this conversation. Use what was agreed, not ideas that were discussed and set aside. If the conversation has been compacted and a detail you need is no longer clear, or nothing was clearly agreed, stop and ask.
 
 A section headed `Extra instructions:` in the request is not the task. It adds guidance or constraints to it: include it in `task.md` and in every brief, and check the work against it in review. If it conflicts with the task, the extra instructions apply, because the user wrote them for this run; mention the conflict in your plan.
 
 Whatever the source, write the task you will work from to `$BB_THREAD_STORAGE/delegate/<task>/task.md`, where `<task>` is a short kebab-case name. This file is the record that briefs, reviews and the final report are checked against. Keep every other file for the task (briefs, fix messages, reports, reviews) in the same directory.
+
+### Choose a tracker
+
+For a tracker task, `tracker=auto` picks taskmd if `.taskmd.yaml` exists at the repository root, and bb Tasks otherwise. With `tracker=none`, ask for another source rather than looking up a tracker task. For `bb-tasks` or `taskmd`, read the corresponding adapter: [bb Tasks](trackers/bb-tasks.md) or [taskmd](trackers/taskmd.md). If the selected CLI is missing or cannot resolve the requested task or project, report the problem rather than trying a different tracker.
+
+For `tracker=custom`, read `trackerGuide` as an absolute path, expand `~/` from the supervisor's home directory, or resolve it relative to the repository root. Ask for a usable guide if the path is empty or the file cannot be read. Only use the guide when `tracker=custom`.
+
+If your instructions name a different command for this tracker that accepts the same commands (for example a wrapper), use it in place of the tracker's CLI.
+
+### Adapter contract
+
+Each adapter uses these headings:
+
+- **Read one task** – how to find the task by ID and read its details.
+- **List ready tasks** – how to find ready tasks in the project and under a goal.
+- **Set status** – how to record started, in review, done, and blocked or stopped.
+- **Add the report** – where to record the outcome or why work stopped.
+- **Create a sub-task** – how to record part of a task when the supervisor splits work.
+- **Attach a thread** – optional; how to link child threads to the task.
+
+Only the supervisor writes to the tracker, never child threads. Include that constraint in every brief for tracked work. Only write when `trackerUpdates` allows it: `off` forbids all writes, `on` allows them, and `auto` allows writes to bb Tasks but not to file-based trackers. For another custom tracker, use its documented default or stay read only if it gives none. Writes include status changes, reports, sub-tasks and thread attachments. Never commit or push tracker files unless the user asks, including when tracker files are in the implementation repository.
+
+Only one supervisor should pick tasks from a store at a time. Listing and updating are not an atomic claim. When writes are allowed, recheck a ready task's status and mark it started before spawning its first child to reduce duplicate pick-up. If the start update fails, do not assume the task was claimed; report the failure before starting that task.
+
+When splitting a tracked task, create a tracker sub-task for each part if writes and the adapter allow it; otherwise keep the split in the supervisor's task files. Track each part against its sub-task if there is one, and report the overall result on the parent. Mark the parent done only when the whole task qualifies as done.
+
+### bb Tasks dispatch preset
+
+Create a preset only when the user asks. Use the provider, model, reasoning level and permission mode they choose; ask for any that are missing. Use the project default environment so the supervisor can create its own child worktrees:
+
+```sh
+bb tasks preset create --name "Delegate supervisor" \
+  --provider <provider> --model <model> --reasoning <level> \
+  --permission <mode> --environment project-default \
+  --instructions "Use the delegate skill as supervisor for the dispatched bb Tasks task. Use tracker=bb-tasks and task=<the dispatched task key>."
+```
+
+The user can then choose that preset when dispatching a task, or run `bb tasks dispatch <key> --preset "Delegate supervisor"`. Treat the dispatched key as an explicit task ID, not a request for the next ready task.
 
 ## 1. Plan
 
@@ -121,11 +163,11 @@ bb thread spawn --json \
   --prompt-file "$BB_THREAD_STORAGE/delegate/<task>/brief.md"
 ```
 
-Record the returned thread `id` and `environmentId` for each task. bb wakes you when a child finishes, fails or is blocked, so end your turn (or work on another task) instead of polling.
+Record the returned thread `id` and `environmentId` for each task. For tracked work, attach the child to the corresponding task if the adapter supports it and writes are allowed. bb wakes you when a child finishes, fails or is blocked, so end your turn (or work on another task) instead of polling.
 
 ## 3. Review
 
-When a child finishes, review its work yourself. Do not accept the report on trust.
+When a child finishes and submits work for review, record the in-review status for tracked work if writes are allowed. Review its work yourself. Do not accept the report on trust.
 
 For an implementation:
 
@@ -160,11 +202,11 @@ bb thread spawn --json \
   --prompt-file "$BB_THREAD_STORAGE/delegate/<task>/review-brief.md"
 ```
 
-Save its findings to `review.md` in the task directory and judge each one yourself; you make the decision, not the reviewer. Send the findings you agree with to the implementer as a fix pass. Run the independent review again only if the fixes went well beyond those findings.
+Apply the same tracker constraints to the reviewer as to other children, and attach the review thread if supported and allowed. Save its findings to `review.md` in the task directory and judge each one yourself; you make the decision, not the reviewer. Send the findings you agree with to the implementer as a fix pass. Run the independent review again only if the fixes went well beyond those findings.
 
 ## 5. Fix passes
 
-If the review finds problems, send them back to the same thread so it keeps its context:
+If the review finds problems, return tracked work to the started status if writes are allowed. Send the findings back to the same thread so it keeps its context:
 
 ```sh
 bb thread tell <thread-id> --message-file "$BB_THREAD_STORAGE/delegate/<task>/fix-<n>.md"
@@ -192,7 +234,7 @@ bb push-notifications send --thread "$BB_THREAD_ID" \
   --title "delegate: needs your input" --body "<task>: <one-line reason>"
 ```
 
-Other tasks that do not depend on the blocked one may continue.
+For tracked work, add the reason to the tracker and follow the adapter's blocked or stopped status rule if writes are allowed. Other tasks that do not depend on the blocked one may continue.
 
 ## 7. Accept and report
 
@@ -213,4 +255,4 @@ Finish with a short report for each task: the child thread as `@thread:<id>`, th
 
 When all tasks are done, send a push notification that the work is ready.
 
-If the task came from a bb Tasks key, also add the report as a comment with `bb tasks comment <key> --body-file <path>`, then set the status: `done` if the work has landed or the investigation is complete, otherwise `in_review`. If you stopped for the user, comment with the reason and leave the status unchanged.
+For tracked work, add the report and set the final status using the adapter if writes are allowed. Mark a task done when its implementation has landed or its investigation is complete and accepted. An accepted branch that was not landed or a pull request that is still open stays in review. If a tracker update failed, tell the user which update failed.

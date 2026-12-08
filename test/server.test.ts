@@ -140,6 +140,36 @@ test("a project value applies to every thread in the project; a thread value onl
   await harness.lifecycle.dispose();
 });
 
+test("tracker settings can be set at every level through the CLI and the form RPC", async (t) => {
+  const harness = await setUp();
+  t.after(() => harness.lifecycle.dispose());
+  const target = { threadId: "thr_1", projectId: "proj_a" };
+  const global = { tracker: "custom", trackerUpdates: "off", trackerGuide: "~/My guides/tasks.md" };
+  const initial = await settingsFor(harness, target);
+  assert.equal(initial.values.tracker, "auto");
+  assert.equal(initial.values.trackerUpdates, "auto");
+  assert.equal(initial.values.trackerGuide, "");
+  await harness.behavior.callRpc("settings_update", { level: "global", set: global });
+  assert.deepEqual(await harness.kv.get("global"), global);
+  const project = await harness.behavior.runCli(["set", "tracker", "taskmd", "--level", "project"], target);
+  assert.equal(project.exitCode, 0, project.stderr);
+  const local = { tracker: "custom", trackerUpdates: "on", trackerGuide: "docs/task guide.md" };
+  const view = (await harness.behavior.callRpc("settings_update", {
+    ...target, level: "thread", set: local,
+  })) as SettingsView;
+  assert.deepEqual(view.levels.thread, local);
+  assert.equal(view.values.tracker, "custom");
+  assert.equal(view.values.trackerUpdates, "on");
+  assert.equal(view.values.trackerGuide, local.trackerGuide);
+  assert.equal(view.sources.trackerGuide, "thread");
+  const sibling = await settingsFor(harness, { threadId: "thr_2" });
+  assert.equal(sibling.values.tracker, "taskmd");
+  assert.equal(sibling.sources.tracker, "project");
+  assert.equal(sibling.values.trackerUpdates, "off");
+  assert.equal(sibling.values.trackerGuide, global.trackerGuide);
+  assert.equal(sibling.sources.trackerGuide, "global");
+});
+
 test("changing the value for all projects and removing it restores the default", async () => {
   const original = await setUp();
   let result = await original.behavior.runCli(

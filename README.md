@@ -11,6 +11,7 @@ A bb plugin for supervised delegation. A supervisor thread hands a coding task t
   - the implementer profile (`provider`, `model`, `reasoning`), the most fix passes (`passes`), what to do with accepted work (`land`) and whether to divide work into several tasks (`split`), and the most child threads running at once (`parallel`, default 4)
   - the investigator profile (`investigateProvider`, `investigateModel`, `investigateReasoning`)
   - independent review (`review`: `auto`, `supervisor`, `independent`) and the reviewer profile (`reviewProvider`, `reviewModel`, `reviewReasoning`)
+  - the task tracker (`tracker`), whether the supervisor writes to it (`trackerUpdates`) and the path to a custom adapter (`trackerGuide`), in the **Tasks** section
 - **A delegation policy for top-level threads.** Unless `delegation` is `off`, the plugin adds instructions asking the thread's agent to delegate investigation and implementation with the skill. `prefer` still allows quick reads and trivial edits; `strict` forbids project edits. Child threads and side chats get no policy, so implementers do their own work.
 - **A Delegate row in the thread context card**, showing the model and passes that apply to the thread. Clicking it opens a dialog to change the values for the thread or for its project.
 - **Composer controls:**
@@ -35,6 +36,56 @@ bb delegate unset <key> --level thread|project|global [--thread <id>] [--project
 Run from a thread, the commands use that thread and its project. `--project` on its own means the project rather than the calling thread. Keys are listed under Saved settings above; `passes` takes 1–20.
 
 `settings --json` reports a warning in `profiles.<role>.issue`, or `null` if there is no warning. `set` rejects unknown provider IDs, but saves one key at a time even if the profile is incomplete or the model does not match the provider. It reports the issue so you can correct the other keys.
+
+## Task trackers
+
+Use `/delegate task=conversation` for agreed next steps or `/delegate task=docs/plan.md` for a file. Use `/delegate task=DOC-12` for a tracker task, `/delegate task=next` for ready work, or `/delegate task=next:DOC-12` for ready work under a goal. Existing file paths are read as files. The supervisor skips tasks already in progress unless you name them explicitly and reports on each task separately.
+
+| Setting | Values |
+| --- | --- |
+| `tracker` | `auto` (default) uses [taskmd](skills/delegate/trackers/taskmd.md) when `.taskmd.yaml` exists at the repository root, and [bb Tasks](skills/delegate/trackers/bb-tasks.md) otherwise. Choose `none`, `bb-tasks`, `taskmd` or `custom` to override this. |
+| `trackerUpdates` | `auto` (default) writes to bb Tasks and reads file-based trackers without changing them. `on` allows writes and `off` forbids them. Writes include status changes, reports, sub-tasks and thread attachments. |
+| `trackerGuide` | Path to your adapter for `tracker=custom`. Leave it empty otherwise. Use an absolute path, a path starting with `~/`, or one relative to the repository root. Quote paths with spaces. |
+
+For example, `bb delegate set tracker taskmd --level project` selects taskmd for a project. Only the supervisor updates tasks, and it never commits or pushes tracker files unless you ask. Use one supervisor at a time to pick ready work from a store; the tracker does not reserve a task when it lists it.
+
+### Custom adapters
+
+A custom adapter is a Markdown file with instructions, not executable code. Use the same headings as the built-in adapters and describe any operations the tracker does not support. For example, this is a minimal read-only adapter for a taskmd store with a different config file:
+
+```markdown
+## Read one task
+Run `taskmd --config config/tasks.yaml get <id> --exact --format json` from the repository root.
+
+## List ready tasks
+Run `taskmd --config config/tasks.yaml next --status pending --format json`.
+For a goal, add `--root <goal-id>` and keep only work in scope.
+
+## Set status
+Not supported by this read-only adapter.
+
+## Add the report
+Not supported. Report in the conversation only.
+
+## Create a sub-task
+Not supported.
+
+## Attach a thread
+Not supported.
+```
+
+### Dispatch a bb Tasks task to a supervisor
+
+Create a preset yourself or ask Delegate to create it. It will not create one automatically. Choose the provider, model, reasoning level and permission mode (`accept-edits`, `auto` or `full`). Use the project default environment so the supervisor can spawn children in their own worktrees:
+
+```sh
+bb tasks preset create --name "Delegate supervisor" \
+  --provider <provider> --model <model> --reasoning <level> \
+  --permission <mode> --environment project-default \
+  --instructions "Use the delegate skill as supervisor for the dispatched bb Tasks task. Use tracker=bb-tasks and task=<the dispatched task key>."
+```
+
+Choose the preset in the task's dispatch menu or run `bb tasks dispatch DOC-12 --preset "Delegate supervisor"` with your task key.
 
 ## Where values are stored
 

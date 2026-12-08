@@ -9,6 +9,14 @@ Turn a thread into a supervisor for coding work. It hands the task to an impleme
 - The same form under **Settings for all projects** on the Delegate settings page. The plugin saves these values in its own storage, and Reset restores the defaults. Project overrides are listed below the form.
 - Profile warnings when a profile is incomplete or its model is not offered by its provider. If the model list is unavailable, there is no warning about the model.
 
+## Task trackers
+
+Delegate can read a task by ID, pick ready work with `task=next`, or pick ready work under a goal with `task=next:<goal-id>`. It supports bb Tasks and taskmd. Set `tracker` in the **Tasks** section: `auto` uses taskmd if the repository root contains `.taskmd.yaml`, or bb Tasks otherwise. Use `trackerUpdates` to allow or disallow updates. By default, the supervisor writes to bb Tasks and leaves file-based trackers unchanged.
+
+For another tracker, set `tracker=custom` and give `trackerGuide` the path to a Markdown adapter that describes the tracker commands. The [README](README.md#custom-adapters) shows the required headings and an example.
+
+A [bb Tasks dispatch preset](README.md#dispatch-a-bb-tasks-task-to-a-supervisor) can start a supervisor in the project default environment with your chosen provider, model, reasoning level and permission mode. Delegate creates a preset only when asked.
+
 ## For agents
 
 The skill reads its settings with `bb delegate settings --json` and asks you what to do if the profile it needs reports an issue. It changes saved settings with `bb delegate set` only when you ask.
