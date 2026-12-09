@@ -121,7 +121,7 @@ export function isSameAsThread(values: DelegateSettings, role: ProfileRole): boo
 
 /** A profile as text, such as `codex/gpt-6.2-sol · medium`. */
 export function describeProfile(values: DelegateSettings, role: ProfileRole): string {
-  if (isSameAsThread(values, role)) return "Supervisor's model";
+  if (isSameAsThread(values, role)) return "the supervisor's model";
   const keys = PROFILE_KEYS[role];
   const reasoning = values[keys.reasoning];
   return `${values[keys.provider]}/${values[keys.model]}${reasoning === "" ? "" : ` · ${reasoning}`}`;
