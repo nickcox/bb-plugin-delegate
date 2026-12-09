@@ -9,6 +9,7 @@
 // - sections on the plugin's settings page for settings for all projects
 //   and for project overrides
 import {
+  Fragment,
   useCallback,
   useEffect,
   useMemo,
@@ -238,13 +239,24 @@ function stopFormSubmit(event: KeyboardEvent<HTMLElement>) {
   }
 }
 
-function Field({ label, children }: { label: string; children: ReactNode }) {
+function Field({ label, description, children }: {
+  label: string;
+  description?: string;
+  children: ReactNode;
+}) {
   return (
-    <div className="flex items-center justify-between gap-3 py-1.5 text-sm">
-      <span className="shrink-0 whitespace-nowrap text-muted-foreground">
-        {label}
-      </span>
-      <div className="flex min-w-0 items-center justify-end gap-1.5">
+    <div className={cn(
+      "flex items-center justify-between gap-x-3 gap-y-1 py-1.5 text-sm",
+      description !== undefined && "flex-wrap",
+    )}>
+      <div className={cn(
+        "text-muted-foreground",
+        description === undefined ? "min-w-0" : "min-w-36 flex-1",
+      )}>
+        <span>{label}</span>
+        {description === undefined ? null : <p className="text-xs">{description}</p>}
+      </div>
+      <div className="ml-auto flex min-w-0 items-center justify-end gap-1.5">
         {children}
       </div>
     </div>
@@ -377,15 +389,15 @@ function ProfilePicker({
     } as Overrides);
   };
 
-  const sameAsThread = (
+  const useSupervisorModel = (
     <Button
       variant="ghost"
       size="sm"
       className="h-7 px-2 text-xs"
-      aria-label="Use this thread's own model"
+      aria-label="Use the supervisor thread's own model"
       onClick={() => set("", "", "")}
     >
-      Same as thread
+      Use supervisor's model
     </Button>
   );
   const usesThread = isSameAsThread(values, role);
@@ -401,7 +413,7 @@ function ProfilePicker({
           size="sm"
           className="h-8 px-2 text-sm"
           disabled={!canChoose}
-          aria-label={usesThread ? "Same as this thread; choose a model" : "Choose a model"}
+          aria-label={usesThread ? "Supervisor's model; choose a model" : "Choose a model"}
           onClick={() => {
             if (issue !== null || composerSelection === undefined) {
               // Keep bb's defaults local until the user confirms the model.
@@ -415,10 +427,10 @@ function ProfilePicker({
             }
           }}
         >
-          {usesThread ? "Same as this thread" : "Choose a model"}
+          {usesThread ? "Supervisor's model" : "Choose a model"}
           <Icon name="ChevronDown" className="size-3.5" />
         </Button>
-        {usesThread ? null : sameAsThread}
+        {usesThread ? null : useSupervisorModel}
       </>
     );
   }
@@ -439,7 +451,7 @@ function ProfilePicker({
             : setDraft
         }
       />
-      {draft === null ? sameAsThread : (
+      {draft === null ? useSupervisorModel : (
         <>
           <Button variant="ghost" size="sm" onClick={() => setDraft(null)}>
             Cancel
@@ -469,50 +481,69 @@ const PROFILE_LABELS: Record<ProfileRole, string> = {
 const profileKeys = (role: ProfileRole): SettingKey[] =>
   Object.values(PROFILE_KEYS[role]);
 
-export type SettingsSection =
-  | "delegation"
-  | "planning"
-  | "tasks"
-  | "implement"
-  | "investigate"
-  | "review";
+const SETTINGS_SECTIONS = [
+  { title: "Delegation", fields: ["delegation"] },
+  { title: "Models", fields: ["implement", "investigate", "reviewer"] },
+  { title: "Review and results", fields: ["review", "passes", "land"] },
+  { title: "Planning and tasks", fields: ["split", "parallel", "tracker", "trackerUpdates", "trackerGuide"] },
+] as const;
 
-const SECTION_TITLES: Record<SettingsSection, string> = {
-  delegation: "Delegation",
-  planning: "Planning",
-  tasks: "Tasks",
-  implement: "Implementation tasks",
-  investigate: "Investigation tasks",
-  review: "Review",
+type SettingsField = (typeof SETTINGS_SECTIONS)[number]["fields"][number];
+
+const MORE_FIELDS = ["passes", "parallel", "trackerUpdates", "trackerGuide"] as const;
+const FIELD_DESCRIPTIONS: Record<SettingsField, string> = {
+  delegation: "When the agent should delegate work instead of doing it itself.",
+  implement: "Provider, model and reasoning level for implementation tasks.",
+  investigate: "Provider, model and reasoning level for investigation tasks.",
+  reviewer: "Provider, model and reasoning level for independent reviews.",
+  review: "When a separate reviewer checks implementation work.",
+  passes: "How many fix or follow-up rounds the supervisor allows per task before asking you.",
+  land: "Whether to leave the branch, fast-forward the base branch or open a pull request.",
+  split: "Whether the supervisor can divide work into separate tasks.",
+  parallel: "How many child threads can run at once, including reviewers.",
+  tracker: "Which task tracker the supervisor uses.",
+  trackerUpdates: "Whether the supervisor can write to the task tracker.",
+  trackerGuide: "Path to the adapter for your custom task tracker.",
 };
+const ACCEPTED_WORK_LABEL = "What to do with accepted work";
 
 /**
- * The settings as form fields, in titled sections; `extra` adds a control
- * after each field. `gridClassName` lays out each section's fields: one
- * divided column by default.
+ * The saved settings form, or a compact subset for the composer popup.
+ * `extra` adds a control after each field.
  */
 function SettingsFields({
   values,
   onChange,
-  sections,
+  popupFields,
   extra,
   issues,
   composerSelection,
-  showReviewer = values.review !== "supervisor",
-  gridClassName = "divide-y divide-border",
+  hasOverride,
 }: {
   values: DelegateSettings;
   onChange: (set: Overrides) => void;
-  sections: readonly SettingsSection[];
+  popupFields?: readonly SettingsField[];
   extra?: (keys: SettingKey[]) => ReactNode;
   issues: SettingsView["profileIssues"][Level];
   composerSelection?: PluginComposerApi["selection"];
-  showReviewer?: boolean;
-  gridClassName?: string;
+  hasOverride?: (key: SettingKey) => boolean;
 }) {
+  const isVisible = (field: SettingsField) => {
+    if (popupFields !== undefined && !popupFields.includes(field)) return false;
+    if (field === "reviewer") return values.review !== "supervisor";
+    if (field === "trackerUpdates") return values.tracker !== "none";
+    if (field === "trackerGuide") return values.tracker === "custom";
+    return true;
+  };
+  const moreFields = popupFields === undefined ? MORE_FIELDS.filter(isVisible) : [];
+  const [moreOpen, setMoreOpen] = useState(() =>
+    moreFields.some((field) => hasOverride?.(field)),
+  );
+  const description = (field: SettingsField) =>
+    popupFields === undefined ? FIELD_DESCRIPTIONS[field] : undefined;
   const profileField = (role: ProfileRole) => (
     <div>
-      <Field label={PROFILE_LABELS[role]}>
+      <Field label={PROFILE_LABELS[role]} description={description(role === "review" ? "reviewer" : role)}>
         <ProfilePicker
           role={role}
           values={values}
@@ -527,9 +558,9 @@ function SettingsFields({
       )}
     </div>
   );
-  const fields: Record<SettingsSection, ReactNode> = {
+  const fields: Record<SettingsField, ReactNode> = {
     delegation: (
-      <Field label="Delegate by default">
+      <Field label="Delegate by default" description={description("delegation")}>
         <Select
           label="Delegate by default"
           value={values.delegation}
@@ -540,115 +571,126 @@ function SettingsFields({
         {extra?.(["delegation"])}
       </Field>
     ),
-    implement: (
-      <>
-        {profileField("implement")}
-        <Field label="Most fix passes">
-          <WholeNumberInput
-            label="Most fix passes"
-            value={values.passes}
-            min={MIN_PASSES}
-            max={MAX_PASSES}
-            onChange={(passes) => onChange({ passes })}
-          />
-          {extra?.(["passes"])}
-        </Field>
-        <Field label="Accepted work">
-          <Select
-            label="Accepted work"
-            value={values.land}
-            options={LAND_VALUES}
-            labels={LAND_LABELS}
-            onChange={(land) => onChange({ land })}
-          />
-          {extra?.(["land"])}
-        </Field>
-      </>
-    ),
-    planning: (
-      <>
-        <Field label="Divide into tasks">
-          <Select
-            label="Divide into tasks"
-            value={values.split}
-            options={SPLIT_VALUES}
-            labels={SPLIT_LABELS}
-            onChange={(split) => onChange({ split })}
-          />
-          {extra?.(["split"])}
-        </Field>
-        <Field label="Most running at once">
-          <WholeNumberInput
-            label="Most child threads running at once"
-            value={values.parallel}
-            min={MIN_PARALLEL}
-            max={MAX_PARALLEL}
-            onChange={(parallel) => onChange({ parallel })}
-          />
-          {extra?.(["parallel"])}
-        </Field>
-      </>
-    ),
-    tasks: (
-      <>
-        <Field label="Task tracker">
-          <Select
-            label="Task tracker"
-            value={values.tracker}
-            options={TRACKER_VALUES}
-            labels={TRACKER_LABELS}
-            onChange={(tracker) => onChange({ tracker })}
-          />
-          {extra?.(["tracker"])}
-        </Field>
-        <Field label="Tracker updates">
-          <Select
-            label="Tracker updates"
-            value={values.trackerUpdates}
-            options={TRACKER_UPDATES_VALUES}
-            labels={TRACKER_UPDATES_LABELS}
-            onChange={(trackerUpdates) => onChange({ trackerUpdates })}
-          />
-          {extra?.(["trackerUpdates"])}
-        </Field>
-        <Field label="Custom tracker guide">
-          <TrackerGuideInput
-            value={values.trackerGuide}
-            onChange={(trackerGuide) => onChange({ trackerGuide })}
-          />
-          {extra?.(["trackerGuide"])}
-        </Field>
-      </>
-    ),
+    implement: profileField("implement"),
     investigate: profileField("investigate"),
+    reviewer: profileField("review"),
     review: (
-      <>
-        <Field label="Independent review">
-          <Select
-            label="Independent review"
-            value={values.review}
-            options={REVIEW_VALUES}
-            labels={REVIEW_LABELS}
-            onChange={(review) => onChange({ review })}
-          />
-          {extra?.(["review"])}
-        </Field>
-        {showReviewer ? profileField("review") : null}
-      </>
+      <Field label="Independent review" description={description("review")}>
+        <Select
+          label="Independent review"
+          value={values.review}
+          options={REVIEW_VALUES}
+          labels={REVIEW_LABELS}
+          onChange={(review) => onChange({ review })}
+        />
+        {extra?.(["review"])}
+      </Field>
+    ),
+    passes: (
+      <Field label="Most fix passes" description={description("passes")}>
+        <WholeNumberInput
+          label="Most fix passes"
+          value={values.passes}
+          min={MIN_PASSES}
+          max={MAX_PASSES}
+          onChange={(passes) => onChange({ passes })}
+        />
+        {extra?.(["passes"])}
+      </Field>
+    ),
+    land: (
+      <Field label={ACCEPTED_WORK_LABEL} description={description("land")}>
+        <Select
+          label={ACCEPTED_WORK_LABEL}
+          value={values.land}
+          options={LAND_VALUES}
+          labels={LAND_LABELS}
+          onChange={(land) => onChange({ land })}
+        />
+        {extra?.(["land"])}
+      </Field>
+    ),
+    split: (
+      <Field label="Divide into tasks" description={description("split")}>
+        <Select
+          label="Divide into tasks"
+          value={values.split}
+          options={SPLIT_VALUES}
+          labels={SPLIT_LABELS}
+          onChange={(split) => onChange({ split })}
+        />
+        {extra?.(["split"])}
+      </Field>
+    ),
+    parallel: (
+      <Field label="Most running at once" description={description("parallel")}>
+        <WholeNumberInput
+          label="Most child threads running at once"
+          value={values.parallel}
+          min={MIN_PARALLEL}
+          max={MAX_PARALLEL}
+          onChange={(parallel) => onChange({ parallel })}
+        />
+        {extra?.(["parallel"])}
+      </Field>
+    ),
+    tracker: (
+      <Field label="Task tracker" description={description("tracker")}>
+        <Select
+          label="Task tracker"
+          value={values.tracker}
+          options={TRACKER_VALUES}
+          labels={TRACKER_LABELS}
+          onChange={(tracker) => onChange({ tracker })}
+        />
+        {extra?.(["tracker"])}
+      </Field>
+    ),
+    trackerUpdates: (
+      <Field label="Tracker updates" description={description("trackerUpdates")}>
+        <Select
+          label="Tracker updates"
+          value={values.trackerUpdates}
+          options={TRACKER_UPDATES_VALUES}
+          labels={TRACKER_UPDATES_LABELS}
+          onChange={(trackerUpdates) => onChange({ trackerUpdates })}
+        />
+        {extra?.(["trackerUpdates"])}
+      </Field>
+    ),
+    trackerGuide: (
+      <Field label="Custom tracker guide" description={description("trackerGuide")}>
+        <TrackerGuideInput
+          value={values.trackerGuide}
+          onChange={(trackerGuide) => onChange({ trackerGuide })}
+        />
+        {extra?.(["trackerGuide"])}
+      </Field>
     ),
   };
+  const renderFields = (keys: readonly SettingsField[]) =>
+    keys.map((key) => <Fragment key={key}>{fields[key]}</Fragment>);
   return (
     <div className="space-y-2">
-      {sections.map((section) => (
-        <section key={section} aria-label={SECTION_TITLES[section]}>
-          {sections.length > 1 ? (
-            <h3 className="pt-1 text-xs font-medium text-muted-foreground">
-              {SECTION_TITLES[section]}
-            </h3>
-          ) : null}
-          <div className={gridClassName}>{fields[section]}</div>
-        </section>
-      ))}
+      {SETTINGS_SECTIONS.map(({ title, fields: keys }) => {
+        const visible = keys.filter((key) => isVisible(key) && !moreFields.some((field) => field === key));
+        return visible.length === 0 ? null : (
+          <section key={title} aria-label={title}>
+            <h3 className="pt-1 text-xs font-medium text-muted-foreground">{title}</h3>
+            <div className={popupFields === undefined ? "divide-y divide-border" : "grid gap-x-8 @2xl:grid-cols-2"}>
+              {renderFields(visible)}
+            </div>
+          </section>
+        );
+      })}
+      {popupFields === undefined ? (
+        <details open={moreOpen} onToggle={(event) => setMoreOpen(event.currentTarget.open)}>
+          <summary className="cursor-pointer py-1.5 text-xs font-medium text-muted-foreground">
+            More settings
+          </summary>
+          <div className="divide-y divide-border">{renderFields(moreFields)}</div>
+        </details>
+      ) : null}
     </div>
   );
 }
@@ -673,6 +715,8 @@ function LevelSettings({
     level === "thread"
       ? { ...settings.levels.global, ...settings.levels.project }
       : level === "project" ? settings.levels.global : DEFAULT_SETTINGS;
+  const hasOverride = (key: SettingKey) =>
+    level === "global" ? own[key] !== below[key] : own[key] !== undefined;
   const resetLabel = level === "global"
     ? "Reset to the plugin default"
     : `Reset to the value for ${level === "thread" ? "the project" : LEVEL_LABELS.global}`;
@@ -681,11 +725,10 @@ function LevelSettings({
       key={level}
       values={{ ...below, ...own }}
       issues={settings.profileIssues[level]}
-      showReviewer
-      sections={["delegation", "planning", "tasks", "implement", "investigate", "review"]}
+      hasOverride={hasOverride}
       onChange={(set) => void update(level, { set })}
       extra={(keys) =>
-        keys.some((key) => level === "global" ? own[key] !== below[key] : own[key] !== undefined) ? (
+        keys.some(hasOverride) ? (
           <Button
             variant="ghost"
             size="sm"
@@ -842,10 +885,10 @@ const SOURCE_LABELS: Record<TaskSource, string> = {
 };
 
 /** The settings that matter for each kind of task. */
-const POPUP_SECTIONS: Record<TaskKind, readonly SettingsSection[]> = {
-  auto: ["planning", "implement", "investigate", "review"],
-  implement: ["planning", "implement", "review"],
-  investigate: ["planning", "investigate"],
+const POPUP_FIELDS: Record<TaskKind, readonly SettingsField[]> = {
+  auto: ["implement", "investigate", "reviewer", "review", "passes", "land", "split", "parallel"],
+  implement: ["implement", "reviewer", "review", "passes", "land", "split", "parallel"],
+  investigate: ["investigate", "split", "parallel"],
 };
 
 function DelegatePopup() {
@@ -965,9 +1008,8 @@ function DelegatePopup() {
             review: savedIssue("review"),
           }}
           composerSelection={composer.selection}
-          sections={POPUP_SECTIONS[kind]}
+          popupFields={POPUP_FIELDS[kind]}
           onChange={(set) => setRun((current) => ({ ...current, ...set }))}
-          gridClassName="grid gap-x-8 @2xl:grid-cols-2"
         />
       </div>
       {sendError === null ? null : (

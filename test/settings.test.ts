@@ -247,8 +247,8 @@ test("at most four child threads run at once unless changed, within 1 to 10", ()
 
 test("a fresh install delegates nothing by default and every profile uses the supervisor's own model", () => {
   assert.equal(DEFAULT_SETTINGS.delegation, "off");
-  assert.equal(describeProfile(DEFAULT_SETTINGS, "implement"), "same as this thread");
-  assert.equal(describeProfile(DEFAULT_SETTINGS, "review"), "same as this thread");
+  assert.equal(describeProfile(DEFAULT_SETTINGS, "implement"), "Supervisor's model");
+  assert.equal(describeProfile(DEFAULT_SETTINGS, "review"), "Supervisor's model");
   assert.equal(describeProfile(CONFIGURED, "investigate"), "codex/gpt-6.2-astra · high");
   assert.deepEqual(parseSettingValue("model", "same"), { ok: true, value: { model: "" } });
   assert.equal(parseSettingValue("land", "same").ok, false);

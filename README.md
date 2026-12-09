@@ -11,7 +11,7 @@ A bb plugin for supervised delegation. A supervisor thread hands a coding task t
   - the implementer profile (`provider`, `model`, `reasoning`), the most fix passes (`passes`), what to do with accepted work (`land`) and whether to divide work into several tasks (`split`), and the most child threads running at once (`parallel`, default 4)
   - the investigator profile (`investigateProvider`, `investigateModel`, `investigateReasoning`)
   - independent review (`review`: `auto`, `supervisor`, `independent`) and the reviewer profile (`reviewProvider`, `reviewModel`, `reviewReasoning`)
-  - the task tracker (`tracker`), whether the supervisor writes to it (`trackerUpdates`) and the path to a custom adapter (`trackerGuide`), in the **Tasks** section
+  - the task tracker (`tracker`), whether the supervisor writes to it (`trackerUpdates`) and the path to a custom adapter (`trackerGuide`)
 - **A delegation policy for top-level threads.** Unless `delegation` is `off`, the plugin adds instructions asking the thread's agent to delegate investigation and implementation with the skill. `prefer` still allows quick reads and trivial edits; `strict` forbids project edits. Child threads and side chats get no policy, so implementers do their own work.
 - **A Delegate row in the thread context card**, showing the model and passes that apply to the thread. Clicking it opens a dialog to change the values for the thread or for its project.
 - **Composer controls:**
@@ -20,8 +20,8 @@ A bb plugin for supervised delegation. A supervisor thread hands a coding task t
   - a "Send as delegated task" row in the send button's menu, which sends straight away with the saved settings
 
   Each sends the draft as `/delegate <changed settings>` followed by the draft as the task. With an empty draft in an existing thread, the task is the next steps agreed in that conversation.
-- **Settings for all projects** on the Delegate settings page. It has the same fields as the thread and project dialog, including a picker for each profile. Reset restores the plugin's default. Below the form, **Projects with their own values** lists project overrides and lets you remove them.
-- **Profile warnings** in the forms and CLI. A profile must be entirely empty to use the supervisor thread's own settings. Otherwise, choose a provider, one of its models and a reasoning level. If bb cannot fetch a provider's model list, Delegate does not warn about the model. The skill stops and asks you before spawning a role whose profile reports an issue.
+- **Settings for all projects** on the Delegate settings page. The page and the thread and project dialog use the same form: **Delegation**, **Models**, **Review and results**, and **Planning and tasks**. At the end, **More settings** holds the fix pass limit, the limit on child threads running at once, tracker updates and the custom tracker guide. It starts closed unless one of its visible settings can be reset. The form hides the reviewer model when independent review is set to **Never**, tracker updates when there is no tracker, and the guide unless a custom tracker is selected. Reset on the settings page restores the plugin's default. Below the form, **Projects with their own values** lists project overrides and lets you remove them.
+- **Profile warnings** in the forms and CLI. **Use supervisor's model** clears the profile so it uses the settings of whichever thread runs `/delegate` as supervisor. Otherwise, choose a provider, one of its models and a reasoning level. If bb cannot fetch a provider's model list, Delegate does not warn about the model. The skill stops and asks you before spawning a role whose profile reports an issue.
 
 ## CLI
 
