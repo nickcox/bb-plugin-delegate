@@ -505,7 +505,6 @@ const FIELD_DESCRIPTIONS: Record<SettingsField, string> = {
   trackerUpdates: "Whether the supervisor can write to the task tracker.",
   trackerGuide: "Path to the adapter for your custom task tracker.",
 };
-const ACCEPTED_WORK_LABEL = "What to do with accepted work";
 
 /**
  * The saved settings form, or a compact subset for the composer popup.
@@ -541,6 +540,7 @@ function SettingsFields({
   );
   const description = (field: SettingsField) =>
     popupFields === undefined ? FIELD_DESCRIPTIONS[field] : undefined;
+  const landLabel = popupFields === undefined ? "What to do with accepted work" : "Accepted work";
   const profileField = (role: ProfileRole) => (
     <div>
       <Field label={PROFILE_LABELS[role]} description={description(role === "review" ? "reviewer" : role)}>
@@ -599,9 +599,9 @@ function SettingsFields({
       </Field>
     ),
     land: (
-      <Field label={ACCEPTED_WORK_LABEL} description={description("land")}>
+      <Field label={landLabel} description={description("land")}>
         <Select
-          label={ACCEPTED_WORK_LABEL}
+          label={landLabel}
           value={values.land}
           options={LAND_VALUES}
           labels={LAND_LABELS}
@@ -677,7 +677,9 @@ function SettingsFields({
         return visible.length === 0 ? null : (
           <section key={title} aria-label={title}>
             <h3 className="pt-1 text-xs font-medium text-muted-foreground">{title}</h3>
-            <div className={popupFields === undefined ? "divide-y divide-border" : "grid gap-x-8 @2xl:grid-cols-2"}>
+            <div className={popupFields === undefined
+              ? "divide-y divide-border"
+              : title === "Models" ? "grid grid-cols-1" : "grid gap-x-8 @2xl:grid-cols-2"}>
               {renderFields(visible)}
             </div>
           </section>
