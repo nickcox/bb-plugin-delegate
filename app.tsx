@@ -247,7 +247,7 @@ function Field({ label, description, children }: {
       "flex gap-x-3 gap-y-1 py-1.5 text-sm",
       description === undefined ? "items-center justify-between" : "flex-col",
     )}>
-      <div className="min-w-0 text-muted-foreground">
+      <div className={cn("text-muted-foreground", description !== undefined && "min-w-0")}>
         <span>{label}</span>
         {description === undefined ? null : <p className="max-w-1/2 text-xs">{description}</p>}
       </div>
@@ -359,14 +359,12 @@ function TrackerGuideInput({
 
 /** Provider, model and reasoning for one role, edited with bb's picker. */
 function ProfilePicker({
-  pickerClassName,
   role,
   values,
   onChange,
   composerSelection,
   issue,
 }: {
-  pickerClassName?: string;
   role: ProfileRole;
   values: DelegateSettings;
   onChange: (set: Overrides) => void;
@@ -438,7 +436,7 @@ function ProfilePicker({
     <>
       <ProviderModelPicker
         align="end"
-        className={pickerClassName}
+        className="min-w-0 overflow-hidden"
         value={
           draft ?? {
             providerId: values[keys.provider],
@@ -546,7 +544,6 @@ function SettingsFields({
     <div>
       <Field label={PROFILE_LABELS[role]} description={description(role === "review" ? "reviewer" : role)}>
         <ProfilePicker
-          pickerClassName={runFields === undefined ? "min-w-0 overflow-hidden" : undefined}
           role={role}
           values={values}
           onChange={onChange}
