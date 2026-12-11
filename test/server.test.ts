@@ -34,8 +34,8 @@ async function setUp() {
   const metadata = new Map<string, Record<string, unknown>>();
   const { bb, harness } = createFakePluginHost({
     pluginId: "delegate",
-    // The skill in skills/delegate/, which the real host reads from the manifest.
-    agentSkillIds: ["delegate"],
+    // The real host discovers these skills in the manifest's skills directory.
+    agentSkillIds: ["delegate", "catch-up"],
     sdk: {
       providers: {
         catalog: async () => providerIds.map((id) => ({ id })),
@@ -399,7 +399,7 @@ test("top-level threads are asked to delegate; implementer threads and side chat
   assert.equal(result.exitCode, 0, result.stderr);
   const top = await harness.behavior.resolveAgentConfiguration(context({}));
   assert.match(top?.instructions ?? "", /Delegation policy \(Delegate plugin, prefer\)/);
-  assert.deepEqual(top?.skills, ["delegate"]);
+  assert.deepEqual(top?.skills, ["delegate", "catch-up"]);
 
   const child = await harness.behavior.resolveAgentConfiguration(
     context({ parentThreadId: "thr_parent" }),

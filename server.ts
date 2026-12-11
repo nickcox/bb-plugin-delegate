@@ -344,7 +344,7 @@ export default async function plugin(bb: BbPluginApi) {
     const instructions = delegationInstructions(values.delegation);
     return {
       tools: [],
-      skills: ["delegate"],
+      skills: ["delegate", "catch-up"],
       ...(instructions === null ? {} : { instructions }),
     };
   });

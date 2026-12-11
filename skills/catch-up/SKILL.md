@@ -1,0 +1,34 @@
+---
+name: catch-up
+description: Recap delegated work and ask about outstanding decisions one at a time. Use in a supervisor thread when the user runs /catch-up or asks “catch me up” or “what happened while I was away?”
+---
+
+# Catch up
+
+You are the supervisor. Until the user answers a decision, read only. Do not write files, update trackers, spawn or message child threads, send notifications, land work, archive threads or change settings.
+
+## Check what happened
+
+Find the user's last message before this request. Count every user-role message except those starting with `[bb system]` (bb notifications) or `[bb message from thread:` (messages from other threads). An earlier `/catch-up` counts.
+
+Check the visible conversation and the supervisor's records:
+
+- Read the task directories under `$BB_THREAD_STORAGE/delegate/<task>/`, including `task.md`, briefs, fix messages, reports and reviews.
+- Run `bb thread list --parent-thread "$BB_THREAD_ID" --json --include-archived`. Match children to tasks and use `bb thread show <id> --json` where needed. Check each child's status (running, idle or in error) and `archivedAt` separately. Check the records for whether the work was accepted, a pull request was opened or the work landed. Neither an idle nor an archived thread proves the work landed.
+
+Briefly recap what happened since that last message: outcomes, work that landed, failures, decisions made and work still running. If compaction removed the last message, say you cannot tell exactly when the user last wrote and recap from the records instead. Say what you cannot confirm rather than guessing. Refer to children as `@thread:<id>` and link to relevant files.
+
+## Ask about open decisions
+
+Look through the whole visible conversation and the records, including before the recap period. Find every decision still waiting for the user. Check for:
+
+- accepted work waiting for the user to say whether to land it (`land=none`)
+- a [delegate stop condition](../delegate/SKILL.md#6-stop-conditions), such as a task still failing review after all fix passes or a question only the user can answer
+- options a child proposed that need the user's choice
+- follow-ups you offered that the user has not answered.
+
+Count each decision once. Leave out anything already answered or no longer relevant. A reply about a different task does not settle a decision. If nothing happened and nothing is open, say so in one sentence.
+
+If decisions remain, tell the user you chose the order and ask about the most important one first. Give the context, what they need to decide, why it matters, the options and your recommendation. Ask only one question and wait.
+
+When the user answers, follow [delegate](../delegate/SKILL.md) to take only the action their answer calls for, if any. Check which decisions are still open and present the next one the same way. Stop when none remain.

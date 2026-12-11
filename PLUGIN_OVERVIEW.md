@@ -3,6 +3,7 @@ Turn a thread into a supervisor for coding work. It hands the task to an impleme
 ## What you get
 
 - A `/delegate` skill that covers planning, briefing, review, a capped number of fix passes, stop conditions, landing and the final report.
+- A `/catch-up` skill for supervisor threads that recaps work since your last message and asks about outstanding decisions one at a time.
 - Saved settings for the implementer's provider, model and reasoning level, the most fix passes, and what happens to accepted work. Set them for all projects, for one project or for one thread.
 - A Delegate button and `+` menu row in the composer open a dialog to change settings for one run. The send menu can delegate straight away with the saved settings. Delegate can take the task from your draft or from the next steps agreed in the conversation.
 - A Delegate row beside each thread showing the settings that apply, with a dialog to change the thread or project values.
