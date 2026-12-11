@@ -72,7 +72,7 @@ import {
 import { Icon } from "@/components/ui/icon";
 import { cn } from "@/lib/utils";
 
-const ICON = "Bot";
+const ICON = "delegate/delegate";
 
 const LAND_LABELS: Record<DelegateSettings["land"], string> = {
   none: "Leave the branch",

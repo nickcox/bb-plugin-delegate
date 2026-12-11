@@ -10,7 +10,10 @@
     "name": "Delegate",
     "description": "Hand a coding task to an implementer thread in its own worktree, review its work and send it back for fixes, with saved settings for each project and thread and a Delegate button in the composer.",
     "branding": {
-      "icon": "Bot"
+      "icon": "./icons/delegate.svg",
+      "experimental_icons": {
+        "delegate": "./icons/delegate.svg"
+      }
     },
     "server": "./server.ts",
     "app": "./app.tsx",
