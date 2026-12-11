@@ -9,9 +9,9 @@ You are the supervisor. Child threads do the work; you plan, brief, review, deci
 
 ## Settings
 
-Before planning, run `bb delegate settings --json` from this thread. Its `values` are the saved settings for this run: the user's values for this thread, then for this project, then for all projects. Values in the user's request, in plain words or as `key=value`, take precedence over them.
+Each time this skill is invoked, run `bb delegate settings --json` from this thread before planning, and run it again before spawning each child. The user can change settings between turns, for example in the thread panel, so never reuse values read earlier in the conversation. Its `values` are the current saved settings: the user's values for this thread, then for this project, then for all projects. Values in the user's request, in plain words or as `key=value`, take precedence over them.
 
-Its `profiles` give the provider, model and reasoning level to spawn each role with (`implement`, `investigate`, `review`). Each role has an `issue` field. If it is not `null` for a role you need, stop before spawning that role, tell the user the issue and ask what to use. Check the implementer or investigator before spawning the first child, and check the reviewer if you decide to request independent review.
+Its `profiles` give the provider, model and reasoning level to spawn each role with (`implement`, `investigate`, `review`). Before spawning each child, check the role's `issue` field in the fresh output. If it is not `null`, stop, tell the user the issue and ask what to use.
 
 A profile uses this thread's own settings only when all three values are empty, and is marked `sameAsThread`. Use `profiles` rather than the raw profile values, which are empty in that case. In a request, use `same` for all three keys (for example `provider=same model=same reasoning=same`) to use this thread's own settings for that run.
 
@@ -152,7 +152,7 @@ A new worktree starts from committed history, so it cannot see uncommitted chang
 - If the task concerns uncommitted work (for example "why does my current change fail?"), run an investigation in the current environment instead of a worktree, with `--environment "$BB_ENVIRONMENT_ID"` in place of `--new-environment worktree`, and tell the investigator not to change any files.
 - If an implementation depends on uncommitted changes, stop and ask the user to commit them, or to confirm that the task should start without them.
 
-Spawn the child with the profile for its kind from `profiles` (`implement` or `investigate`). Both kinds get their own worktree, so an investigation's experiments never touch the user's checkout:
+Re-read the settings as described in Settings, then spawn the child with the profile for its kind from the fresh `profiles` (`implement` or `investigate`). Both kinds get their own worktree, so an investigation's experiments never touch the user's checkout:
 
 ```sh
 bb thread spawn --json \
@@ -191,7 +191,7 @@ For implementation work, decide whether a second reviewer on a different model a
 - `review=auto` – when the change is risky: data or schema migrations, security, authentication or permissions, concurrency, public interfaces, deleting data or code paths, a large diff (roughly 400 changed lines or more), or a task that needed two or more fix passes.
 - `review=supervisor` – never.
 
-Write a review brief to `$BB_THREAD_STORAGE/delegate/<task>/review-brief.md` containing the task, the acceptance criteria, the base branch and the worktree path. Ask for numbered findings, each with file and line, severity (`must fix`, `should fix`, `optional`) and the reason, and tell the reviewer not to change any files. Spawn it in the implementer's environment so it reads the same code:
+Write a review brief to `$BB_THREAD_STORAGE/delegate/<task>/review-brief.md` containing the task, the acceptance criteria, the base branch and the worktree path. Ask for numbered findings, each with file and line, severity (`must fix`, `should fix`, `optional`) and the reason, and tell the reviewer not to change any files. Re-read the settings as described in Settings and use the fresh `review` profile from `profiles`. Spawn the reviewer in the implementer's environment so it reads the same code:
 
 ```sh
 bb thread spawn --json \
