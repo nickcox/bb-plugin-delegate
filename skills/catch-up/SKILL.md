@@ -11,16 +11,16 @@ You are the supervisor. Until the user answers a decision, read only. Do not wri
 
 Find the user's last message before this request. Count every user-role message except those starting with `[bb system]` (bb notifications) or `[bb message from thread:` (messages from other threads). An earlier `/catch-up` counts.
 
-Check the visible conversation and the supervisor's records:
+Start your list of open decisions with the `## Waiting on the user` section in each `$BB_THREAD_STORAGE/delegate/<task>/task.md`, where present. Then check the visible conversation and the supervisor's other records:
 
-- Read the task directories under `$BB_THREAD_STORAGE/delegate/<task>/`, including `task.md`, briefs, fix messages, reports and reviews.
+- Read the rest of each `task.md` and the briefs, fix messages, reports and reviews in the task directory.
 - Run `bb thread list --parent-thread "$BB_THREAD_ID" --json --include-archived`. Match children to tasks and use `bb thread show <id> --json` where needed. Check each child's status (running, idle or in error) and `archivedAt` separately. Check the records for whether the work was accepted, a pull request was opened or the work landed. Neither an idle nor an archived thread proves the work landed.
 
 Briefly recap what happened since that last message: outcomes, work that landed, failures, decisions made and work still running. If compaction removed the last message, say you cannot tell exactly when the user last wrote and recap from the records instead. Say what you cannot confirm rather than guessing. Refer to children as `@thread:<id>` and link to relevant files.
 
 ## Ask about open decisions
 
-Look through the whole visible conversation and the records, including before the recap period. Find every decision still waiting for the user. Check for:
+Look through the whole visible conversation and the records, including before the recap period. Add any decisions still waiting for the user that were not recorded in `task.md`. Check for:
 
 - accepted work waiting for the user to say whether to land it (`land=none`)
 - a [delegate stop condition](../delegate/SKILL.md#6-stop-conditions), such as a task still failing review after all fix passes or a question only the user can answer
@@ -31,4 +31,4 @@ Count each decision once. Leave out anything already answered or no longer relev
 
 If decisions remain, tell the user you chose the order and ask about the most important one first. Give the context, what they need to decide, why it matters, the options and your recommendation. Ask only one question and wait.
 
-When the user answers, follow [delegate](../delegate/SKILL.md) to take only the action their answer calls for, if any. Check which decisions are still open and present the next one the same way. Stop when none remain.
+When the user answers, follow [delegate](../delegate/SKILL.md) to take only the action their answer calls for, if any. Then remove the resolved item from `## Waiting on the user` if recorded and delete the section if empty. This `task.md` belongs to the supervisor in thread storage, so tracker write rules do not apply. Check which decisions are still open and present the next one the same way. Stop when none remain.

@@ -137,14 +137,15 @@ Write each brief to `$BB_THREAD_STORAGE/delegate/<task>/brief.md`. The child can
 
 For an implementation, also:
 
-- **Checks** – the commands to run before finishing.
+- **Checks** – the commands to run before finishing. If the fix follows a bug investigation, turn the reproduction into a regression test.
 - **Git** – commit on the worktree's branch; do not push, merge, rebase onto other branches or touch the base branch. Make fixes in new commits rather than amending, so each pass can be reviewed on its own.
 - **Final reply** – a summary of the change, the commits made, each check run and its result, any deviation from the brief, and any open questions.
 
 For an investigation, also:
 
 - **No changes** – do not commit or leave changes in the project. Temporary scripts or reproductions are fine if you delete them afterwards.
-- **Evidence** – back each finding with file paths and line numbers, commands run and their output, or reproduction steps. Say which findings are confirmed and which are inferred.
+- **Evidence** – back each finding with file paths and line numbers, commands run and their output, or reproduction steps. Separate observed facts from hypotheses.
+- **Bugs** – reproduce the bug as the user encountered it, or say why you could not and what you tried instead. Compare the failing path with a similar one that works and find where they first differ. Find the smallest change that makes the bug appear or disappear. Look for evidence that would disprove your leading explanation and report any you find.
 - **Final reply** – the report: a short answer to each question, the evidence, any options with their trade-offs and a recommendation, and what remains unknown.
 
 A new worktree starts from committed history, so it cannot see uncommitted changes in the current checkout. Check with `git status` before spawning:
@@ -179,7 +180,7 @@ For an implementation:
    - the change follows the repository's conventions and AGENTS.md
    - anything the implementer reported as a deviation or open question is resolved
 
-For an investigation, save the report to `$BB_THREAD_STORAGE/delegate/<task>/report.md` and confirm that it answers every question, that its key claims hold when you check the cited files or rerun the cited commands, and that the worktree has no changes left in it.
+For an investigation, save the report to `$BB_THREAD_STORAGE/delegate/<task>/report.md` and confirm that it answers every question, that its key claims hold when you check the cited files or rerun the cited commands, and that the worktree has no changes left in it. For a bug, check that the proposed cause explains both why the reproduction fails and why the similar path works. If it does not, send a follow-up question (step 5).
 
 If the child asked a question, answer it from the task, the code or sensible defaults when you can, and send the answer back. That does not count as a fix pass. Escalate only questions that are genuinely the user's to decide.
 
@@ -202,7 +203,9 @@ bb thread spawn --json \
   --prompt-file "$BB_THREAD_STORAGE/delegate/<task>/review-brief.md"
 ```
 
-Apply the same tracker constraints to the reviewer as to other children, and attach the review thread if supported and allowed. Save its findings to `review.md` in the task directory and judge each one yourself; you make the decision, not the reviewer. Send the findings you agree with to the implementer as a fix pass. Run the independent review again only if the fixes went well beyond those findings.
+Apply the same tracker constraints to the reviewer as to other children, and attach the review thread if supported and allowed. Save its findings to `review.md` in the task directory and judge each one yourself; you make the decision, not the reviewer. Run the independent review again only if the fixes went well beyond those findings.
+
+Include findings from either review in a fix pass if you agree the change falls short of the task or introduces a bug, even if the fix touches files the brief did not name. If a finding calls for a new feature, broader design, guarantee or interface the task did not ask for, ask the user or list it as a possible follow-up in the report instead.
 
 ## 5. Fix passes
 
@@ -226,6 +229,8 @@ Stop and ask the user, instead of continuing, when:
 - a question would change what gets built and the task, code and specification do not answer it
 - an investigation shows the task should change (it rests on a wrong assumption, or the options need the user's choice)
 - the next step is destructive, irreversible or outward-facing and not authorised by `land`, for example deleting data, force-pushing or publishing
+
+Whenever you stop for the user or leave accepted work waiting for them (for example `land=none` or a choice between options), record the decision under `## Waiting on the user` in the task directory's `task.md`. Use one section per task and a line or two per question with the options and your recommendation. Once you act on the user's answer, remove the item and delete the section if empty. This is the supervisor's own file in thread storage, not a tracker, so tracker write rules do not apply.
 
 When you stop, send a notification and then explain in your reply what is blocked, what you tried and what you need:
 
