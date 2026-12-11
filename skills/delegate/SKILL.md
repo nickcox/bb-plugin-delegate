@@ -9,9 +9,9 @@ You are the supervisor. Child threads do the work; you plan, brief, review, deci
 
 ## Settings
 
-Each time this skill is invoked, run `bb delegate settings --json` from this thread before planning, and run it again before spawning each child. The user can change settings between turns, for example in the thread panel, so never reuse values read earlier in the conversation. Its `values` are the current saved settings: the user's values for this thread, then for this project, then for all projects. Values in the user's request, in plain words or as `key=value`, take precedence over them.
+Each time this skill is invoked, run `bb delegate settings --json` from this thread before planning, and run it again before spawning each child. The user can change settings between turns, for example in the thread panel, so never reuse values read earlier in the conversation. The output's `values` are the current saved settings: the user's values for this thread, then for this project, then for all projects. Values in the user's request, in plain words or as `key=value`, take precedence over them.
 
-Its `profiles` give the provider, model and reasoning level to spawn each role with (`implement`, `investigate`, `review`). Before spawning each child, check the role's `issue` field in the fresh output. If it is not `null`, stop, tell the user the issue and ask what to use.
+The output's `profiles` give the provider, model and reasoning level to spawn each role with (`implement`, `investigate`, `review`). Before spawning each child, check the role's `issue` field in the fresh output. If it is not `null`, stop, tell the user the issue and ask what to use.
 
 A profile uses this thread's own settings only when all three values are empty, and is marked `sameAsThread`. Use `profiles` rather than the raw profile values, which are empty in that case. In a request, use `same` for all three keys (for example `provider=same model=same reasoning=same`) to use this thread's own settings for that run.
 
