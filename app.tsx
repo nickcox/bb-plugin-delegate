@@ -23,6 +23,7 @@ import {
   experimental_THREAD_INFO_ROW_GROUPS as ROW_GROUPS,
   experimental_ThreadContextCardRow as ThreadContextCardRow,
   useComposer,
+  useComposers,
   useRealtime,
   useRpc,
   type ExperimentalProviderModelPickerValue,
@@ -71,7 +72,6 @@ import {
 import { Icon } from "@/components/ui/icon";
 import { cn } from "@/lib/utils";
 
-const POPUP_ID = "delegate";
 const ICON = "Bot";
 
 const LAND_LABELS: Record<DelegateSettings["land"], string> = {
@@ -227,9 +227,7 @@ async function sendDelegate(
 // --- Shared form controls ---------------------------------------------------
 
 /**
- * The popup renders inside bb's composer form. Keep Enter in its fields from
- * submitting the form or reaching the composer's own keyboard handling; in a
- * textarea, Enter still adds a new line.
+ * Keep Enter in a settings field from submitting its containing form.
  */
 function stopFormSubmit(event: KeyboardEvent<HTMLElement>) {
   if (event.key !== "Enter") return;
@@ -507,13 +505,13 @@ const FIELD_DESCRIPTIONS: Record<SettingsField, string> = {
 };
 
 /**
- * The saved settings form, or a compact subset for the composer popup.
+ * The saved settings form, or a compact subset for the per-run dialog.
  * `extra` adds a control after each field.
  */
 function SettingsFields({
   values,
   onChange,
-  popupFields,
+  runFields,
   extra,
   issues,
   composerSelection,
@@ -521,26 +519,26 @@ function SettingsFields({
 }: {
   values: DelegateSettings;
   onChange: (set: Overrides) => void;
-  popupFields?: readonly SettingsField[];
+  runFields?: readonly SettingsField[];
   extra?: (keys: SettingKey[]) => ReactNode;
   issues: SettingsView["profileIssues"][Level];
   composerSelection?: PluginComposerApi["selection"];
   hasOverride?: (key: SettingKey) => boolean;
 }) {
   const isVisible = (field: SettingsField) => {
-    if (popupFields !== undefined && !popupFields.includes(field)) return false;
+    if (runFields !== undefined && !runFields.includes(field)) return false;
     if (field === "reviewer") return values.review !== "supervisor";
     if (field === "trackerUpdates") return values.tracker !== "none";
     if (field === "trackerGuide") return values.tracker === "custom";
     return true;
   };
-  const moreFields = popupFields === undefined ? MORE_FIELDS.filter(isVisible) : [];
+  const moreFields = runFields === undefined ? MORE_FIELDS.filter(isVisible) : [];
   const [moreOpen, setMoreOpen] = useState(() =>
     moreFields.some((field) => hasOverride?.(field)),
   );
   const description = (field: SettingsField) =>
-    popupFields === undefined ? FIELD_DESCRIPTIONS[field] : undefined;
-  const landLabel = popupFields === undefined ? "What to do with accepted work" : "Accepted work";
+    runFields === undefined ? FIELD_DESCRIPTIONS[field] : undefined;
+  const landLabel = runFields === undefined ? "What to do with accepted work" : "Accepted work";
   const profileField = (role: ProfileRole) => (
     <div>
       <Field label={PROFILE_LABELS[role]} description={description(role === "review" ? "reviewer" : role)}>
@@ -677,7 +675,7 @@ function SettingsFields({
         return visible.length === 0 ? null : (
           <section key={title} aria-label={title}>
             <h3 className="pt-1 text-xs font-medium text-muted-foreground">{title}</h3>
-            <div className={popupFields === undefined
+            <div className={runFields === undefined
               ? "divide-y divide-border"
               : title === "Models" ? "grid grid-cols-1" : "grid gap-x-8 @2xl:grid-cols-2"}>
               {renderFields(visible)}
@@ -685,7 +683,7 @@ function SettingsFields({
           </section>
         );
       })}
-      {popupFields === undefined ? (
+      {runFields === undefined ? (
         <details open={moreOpen} onToggle={(event) => setMoreOpen(event.currentTarget.open)}>
           <summary className="cursor-pointer py-1.5 text-xs font-medium text-muted-foreground">
             More settings
@@ -861,7 +859,21 @@ function SettingsDialogOverlay() {
   );
 }
 
-// --- Composer button, popup and menu rows -----------------------------------
+// --- Composer button, dialog and menu rows ----------------------------------
+
+type RunDialogTarget = { composerKey: string };
+let openRunDialogTarget: RunDialogTarget | null = null;
+const runDialogListeners = new Set<() => void>();
+function setRunDialogTarget(target: RunDialogTarget | null) {
+  openRunDialogTarget = target;
+  for (const listener of runDialogListeners) listener();
+}
+
+function openRunDialog(composer: PluginComposerApi) {
+  if (targetForComposer(composer) !== null) {
+    setRunDialogTarget({ composerKey: composer.key });
+  }
+}
 
 function DelegateButton() {
   const composer = useComposer();
@@ -872,7 +884,7 @@ function DelegateButton() {
       size="icon"
       className="size-8 text-muted-foreground hover:text-foreground"
       aria-label="Delegate…"
-      onClick={() => composer.experimental_openPopup(POPUP_ID)}
+      onClick={() => openRunDialog(composer)}
     >
       <Icon name={ICON} className="size-4" />
     </Button>
@@ -887,14 +899,53 @@ const SOURCE_LABELS: Record<TaskSource, string> = {
 };
 
 /** The settings that matter for each kind of task. */
-const POPUP_FIELDS: Record<TaskKind, readonly SettingsField[]> = {
+const RUN_FIELDS: Record<TaskKind, readonly SettingsField[]> = {
   auto: ["implement", "investigate", "reviewer", "review", "passes", "land", "split", "parallel"],
   implement: ["implement", "reviewer", "review", "passes", "land", "split", "parallel"],
   investigate: ["investigate", "split", "parallel"],
 };
 
-function DelegatePopup() {
-  const composer = useComposer();
+function RunDialogOverlay() {
+  const target = useSyncExternalStore(
+    (listener) => {
+      runDialogListeners.add(listener);
+      return () => runDialogListeners.delete(listener);
+    },
+    () => openRunDialogTarget,
+  );
+  return target === null ? null : <RunDialog target={target} />;
+}
+
+function RunDialog({ target }: { target: RunDialogTarget }) {
+  // The menu item can unmount as its menu closes. Look up the live composer
+  // by the key captured when the user opened the dialog.
+  const composer = useComposers().find(({ key }) => key === target.composerKey);
+  const close = () => {
+    if (openRunDialogTarget === target) setRunDialogTarget(null);
+  };
+  useEffect(() => {
+    if (composer === undefined && openRunDialogTarget === target) {
+      setRunDialogTarget(null);
+    }
+  }, [composer, target]);
+  if (composer === undefined) return null;
+  return (
+    <Dialog open onOpenChange={(open) => { if (!open) close(); }}>
+      <DialogContent className="max-h-[90vh] max-w-lg overflow-y-auto">
+        <DialogHeader>
+          <DialogTitle>Delegate</DialogTitle>
+          <DialogDescription>Changes here apply to this run only.</DialogDescription>
+        </DialogHeader>
+        <DelegateForm composer={composer} onClose={close} />
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function DelegateForm({ composer, onClose }: {
+  composer: PluginComposerApi;
+  onClose: () => void;
+}) {
   const { settings, error } = useDelegateSettings(targetForComposer(composer));
   const isNewThread = composer.scope.kind === "new-thread";
   // A new thread has no conversation to take the task from.
@@ -912,9 +963,9 @@ function DelegatePopup() {
   const [sendError, setSendError] = useState<string | null>(null);
   if (settings === null) {
     return (
-      <div className="p-3 text-sm text-muted-foreground">
+      <p className="text-sm text-muted-foreground">
         {error ?? "Loading settings…"}
-      </div>
+      </p>
     );
   }
   const problem = checkDelegateRequest({
@@ -929,6 +980,7 @@ function DelegatePopup() {
       : settings.profiles[role].issue;
 
   const send = async () => {
+    if (composer.isRunning) return;
     setSending(true);
     setSendError(null);
     try {
@@ -939,7 +991,7 @@ function DelegatePopup() {
         reference,
         instructions,
       });
-      composer.experimental_closePopup();
+      onClose();
     } catch (cause) {
       setSendError(cause instanceof Error ? cause.message : String(cause));
     } finally {
@@ -948,12 +1000,8 @@ function DelegatePopup() {
   };
 
   return (
-    <div className="@container w-full p-3">
-      <p className="text-sm font-medium">Delegate</p>
-      <p className="mt-0.5 text-xs text-muted-foreground">
-        Changes here apply to this run only.
-      </p>
-      <div className="mt-2 divide-y divide-border">
+    <div className="@container w-full">
+      <div className="divide-y divide-border">
         <Field label="Kind">
           <Select
             label="Kind"
@@ -982,7 +1030,6 @@ function DelegatePopup() {
               }
               value={reference}
               onChange={(event) => setReference(event.target.value)}
-              onKeyDown={stopFormSubmit}
             />
           </Field>
         ) : null}
@@ -999,7 +1046,6 @@ function DelegatePopup() {
         className={cn(controlClass, "mt-2 h-auto w-full resize-y py-1.5")}
         value={instructions}
         onChange={(event) => setInstructions(event.target.value)}
-        onKeyDown={stopFormSubmit}
       />
       <div className="mt-2">
         <SettingsFields
@@ -1010,7 +1056,7 @@ function DelegatePopup() {
             review: savedIssue("review"),
           }}
           composerSelection={composer.selection}
-          popupFields={POPUP_FIELDS[kind]}
+          runFields={RUN_FIELDS[kind]}
           onChange={(set) => setRun((current) => ({ ...current, ...set }))}
         />
       </div>
@@ -1030,7 +1076,7 @@ function DelegatePopup() {
         <Button
           variant="ghost"
           size="sm"
-          onClick={() => composer.experimental_closePopup()}
+          onClick={onClose}
         >
           Cancel
         </Button>
@@ -1132,6 +1178,10 @@ export default definePluginApp((app) => {
     id: "settings-dialog",
     component: SettingsDialogOverlay,
   });
+  app.slots.experimental_appOverlay({
+    id: "run-dialog",
+    component: RunDialogOverlay,
+  });
   app.slots.experimental_threadContextCardRow({
     id: "delegate",
     group: ROW_GROUPS.thread,
@@ -1142,9 +1192,6 @@ export default definePluginApp((app) => {
     id: "delegate",
     scopes: ["thread", "new-thread"],
     actions: [{ id: "delegate", component: DelegateButton }],
-    experimental_popups: [
-      { id: POPUP_ID, label: "Delegate", component: DelegatePopup },
-    ],
     plusMenu: [
       {
         id: "delegate",
@@ -1152,9 +1199,7 @@ export default definePluginApp((app) => {
         icon: ICON,
         description: "Hand the task to an implementer and supervise it",
         disabled: (composer) => targetForComposer(composer) === null,
-        run: ({ composer }) => {
-          composer.experimental_openPopup(POPUP_ID);
-        },
+        run: ({ composer }) => openRunDialog(composer),
       },
     ],
     sendMenu: [

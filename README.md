@@ -15,8 +15,8 @@ A bb plugin for supervised delegation. A supervisor thread hands a coding task t
 - **A delegation policy for top-level threads.** Unless `delegation` is `off`, the plugin adds instructions asking the thread's agent to delegate investigation and implementation with the skill. `prefer` still allows quick reads and trivial edits; `strict` forbids project edits. Child threads and side chats get no policy, so implementers do their own work.
 - **A Delegate row in the thread context card**, showing the model and passes that apply to the thread. Clicking it opens a dialog to change the values for the thread or for its project.
 - **Composer controls:**
-  - a Delegate button beside the voice button, which opens a popup to change settings for one run and send
-  - a "Delegate…" row in the `+` menu, which opens the same popup (the button is hidden when the composer uses its compact layout)
+  - a Delegate button beside the voice button, which opens a dialog to change settings for one run and send
+  - a "Delegate…" row in the `+` menu, which opens the same dialog (the button is hidden when the composer uses its compact layout)
   - a "Send as delegated task" row in the send button's menu, which sends straight away with the saved settings
 
   Each sends the draft as `/delegate <changed settings>` followed by the draft as the task. With an empty draft in an existing thread, the task is the next steps agreed in that conversation.
@@ -108,9 +108,9 @@ bb plugin reload delegate  # after changes
 
 `settings.ts` holds the rules shared by the server, the UI and the tests. `server.ts` stores the values and registers the RPC methods and the CLI. `app.tsx` is the UI.
 
-The context card row, composer popup and provider picker use bb SDK APIs marked experimental, so a bb update may need small changes here. Run `bb plugin types` after upgrading bb to update the SDK declarations.
+The context card row, app overlays and provider picker use bb SDK APIs marked experimental, so a bb update may need small changes here. Run `bb plugin types` after upgrading bb to update the SDK declarations.
 
 ## Limits
 
 - bb shows the thread context card only in panes wide enough for it, and only while bb's `threadContextCard` experiment is on; otherwise the Delegate row is not visible. The composer controls and the CLI work either way.
-- The popup's Delegate button is disabled while the thread is running a turn, so a delegation never steers a turn already in progress.
+- The per-run dialog's Delegate button is disabled while the thread is running a turn, so a delegation never steers a turn already in progress.
