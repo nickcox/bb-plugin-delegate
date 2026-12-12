@@ -1,0 +1,235 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import type { PluginComposerApi } from "@get-bb/plugin-sdk/app";
+import { runArguments, runFields, sendDelegate } from "../composer.ts";
+import { latestResult } from "../latest-result.ts";
+import { DEFAULT_SETTINGS } from "../settings.ts";
+
+const request = {
+  source: "composer", kind: "auto", reference: "", instructions: "Check tests", settingsText: "",
+} as const;
+const original: PluginComposerApi["draft"] = {
+  text: "See @app",
+  mentions: [{ kind: "project", projectId: "p", label: "app", from: 4, to: 8 }],
+  attachments: [{ type: "localFile", path: "a.txt", name: "a.txt", sourceProjectId: "p" }],
+};
+
+const empty = { text: "", mentions: [], attachments: [] };
+const fileRequest = { ...request, source: "file", reference: "plan.md" } as const;
+
+function fakeComposer(draft = original) {
+  const sent: PluginComposerApi["draft"][] = [];
+  return {
+    key: "c", draft, sent, scope: { kind: "new-thread" as const, projectId: "p" },
+    isRunning: false, isSubmitting: false, isSubmittingBlocked: !draft.text,
+    submittingBlockedReason: draft.text ? null : "Type a message first.",
+    get isEmpty() { return !this.draft.text && !this.draft.attachments.length; },
+    replace(next: Parameters<PluginComposerApi["replace"]>[0]) {
+      const replacement = typeof next === "function" ? next(this.draft) : next;
+      this.draft = { ...this.draft, ...replacement };
+    },
+    async submit(options?: Parameters<PluginComposerApi["submit"]>[0]) {
+      assert.equal(this.isSubmittingBlocked, false);
+      assert.deepEqual(options, { experimental_mode: "queue-if-active" });
+      sent.push(this.draft);
+      this.draft = { text: "", mentions: [], attachments: [] };
+    },
+  };
+}
+
+test("a failed send restores the draft and retry sends one command with the original pills", async () => {
+  const composer = fakeComposer();
+  const submit = composer.submit;
+  composer.submit = async () => {
+    composer.draft = structuredClone(composer.draft);
+    throw new Error("offline");
+  };
+  await assert.rejects(sendDelegate(composer, request), /offline/);
+  assert.deepEqual(composer.draft, original);
+  composer.submit = submit;
+  await sendDelegate(composer, request);
+  const [message] = composer.sent;
+  assert.equal(message.text, "/delegate\n\nSee @app\n\nExtra instructions:\nCheck tests");
+  assert.deepEqual(message.mentions.map((m) => m.kind), ["command", "project"]);
+  const pill = message.mentions[1];
+  assert.equal(message.text.slice(pill.from, pill.to), "@app");
+  assert.deepEqual(message.attachments, original.attachments);
+});
+
+test("rollback keeps newer attachments and does not replace newer text or mentions", async () => {
+  for (const change of [{ attachments: [] }, { text: "new", mentions: [] }, { mentions: [] }]) {
+    const composer = fakeComposer();
+    let expected = original;
+    composer.submit = async () => {
+      composer.draft = { ...composer.draft, ...change };
+      expected = change.attachments ? { ...original, ...change } : composer.draft;
+      throw new Error("rejected");
+    };
+    await assert.rejects(sendDelegate(composer, request), /rejected/);
+    assert.deepEqual(composer.draft, expected);
+  }
+});
+
+test("an empty composer waits for the host render before sending agreed steps, files or tasks", async () => {
+  for (const source of ["conversation", "file", "task"] as const) {
+    const composer = fakeComposer(empty);
+    if (source !== "conversation") composer.submittingBlockedReason = "Enter a prompt or attach a file.";
+    const sending = sendDelegate(composer, { ...request, source, reference: "ref" });
+    await new Promise((resolve) => setTimeout(resolve, 1));
+    composer.isSubmittingBlocked = false;
+    await sending;
+    assert.match(composer.sent[0].text, /^\/delegate task=(conversation|ref)/);
+  }
+});
+
+test("the shared send path guards active turns before replacement and again before submit", async () => {
+  const composer = fakeComposer();
+  composer.isRunning = true;
+  await assert.rejects(sendDelegate(composer, request), /current turn/);
+  assert.equal(composer.draft, original);
+  composer.isRunning = false;
+  const waiting = fakeComposer(empty);
+  const sending = sendDelegate(waiting, fileRequest);
+  await assert.rejects(sendDelegate(waiting, fileRequest), /already being sent/);
+  waiting.isRunning = true;
+  waiting.isSubmittingBlocked = false;
+  await assert.rejects(sending, /current turn/);
+  assert.deepEqual(waiting.draft, empty);
+  assert.equal(waiting.sent.length, 0);
+});
+
+test("a project change during the readiness wait cancels the pending send", async () => {
+  const composer = fakeComposer(empty);
+  const sending = sendDelegate(composer, fileRequest);
+  composer.scope.projectId = "other";
+  composer.isSubmittingBlocked = false;
+  await assert.rejects(sending, /project changed/);
+  assert.deepEqual(composer.draft, empty);
+  assert.equal(composer.sent.length, 0);
+});
+
+test("edits while waiting for readiness are neither sent nor replaced", async () => {
+  const composer = fakeComposer(empty);
+  const sending = sendDelegate(composer, fileRequest);
+  composer.replace({ text: "another task", mentions: [] });
+  composer.isSubmittingBlocked = false;
+  await assert.rejects(sending, /draft changed/);
+  assert.equal(composer.sent.length, 0);
+  assert.equal(composer.draft.text, "another task");
+});
+
+test("a pending upload that fails before the first poll cannot send without the attachment", async () => {
+  for (const draft of [original, empty]) {
+    const composer = fakeComposer(draft);
+    composer.isSubmittingBlocked = true;
+    composer.submittingBlockedReason = "Uploading attachments...";
+    const sending = sendDelegate(composer, fileRequest);
+    assert.equal(composer.draft, draft);
+    // The upload failed. The public SDK now reports ready without an attachment error.
+    composer.isSubmittingBlocked = false;
+    composer.submittingBlockedReason = null;
+    await assert.rejects(sending, /Uploading attachments.*retry/);
+    assert.equal(composer.sent.length, 0);
+  }
+});
+
+test("a long upload cannot hand a later draft or project to the host's submit handler", async () => {
+  const composer = fakeComposer(empty);
+  let calls = 0;
+  composer.submit = async () => { calls++; };
+  const sending = sendDelegate(composer, fileRequest);
+  composer.submittingBlockedReason = "Uploading attachments...";
+  await assert.rejects(sending, /Uploading attachments.*retry/);
+  assert.deepEqual(composer.draft, empty);
+  composer.scope.projectId = "another";
+  composer.replace(original);
+  await new Promise((resolve) => setTimeout(resolve, 520));
+  composer.isSubmittingBlocked = false;
+  assert.equal(calls, 0);
+  assert.deepEqual(composer.draft, original);
+});
+
+test("a persistent empty block times out without calling submit", async () => {
+  const composer = fakeComposer(empty);
+  let calls = 0;
+  composer.submit = async () => { calls++; };
+  await assert.rejects(sendDelegate(composer, fileRequest), /retry/);
+  assert.equal(calls, 0);
+  assert.deepEqual(composer.draft, empty);
+});
+
+test("an intervening submission or attachment change cancels the send", async () => {
+  for (const submitting of [true, false]) {
+    const composer = fakeComposer(empty);
+    const sending = sendDelegate(composer, fileRequest);
+    composer.isSubmittingBlocked = false;
+    if (submitting) composer.isSubmitting = true;
+    else composer.draft = { ...composer.draft, attachments: original.attachments };
+    await assert.rejects(sending, submitting ? /already being sent/ : /draft changed/);
+    assert.deepEqual(composer.draft, { ...empty, attachments: submitting ? [] : original.attachments });
+    assert.equal(composer.sent.length, 0);
+  }
+});
+
+test("switching kind retains shared limits but excludes hidden options and profiles", () => {
+  const run = {
+    land: "pr", review: "independent", passes: 17, model: "impl",
+    investigateModel: "investigator", reviewModel: "reviewer",
+  } as const;
+  assert.ok(runFields("investigate", run.review).includes("passes"));
+  assert.deepEqual(runArguments(DEFAULT_SETTINGS, run, "investigate").split(" ").sort(),
+    ["investigateModel=investigator", "passes=17"]);
+  const implementation = runArguments(DEFAULT_SETTINGS, run, "implement");
+  assert.match(implementation, /land=pr/);
+  assert.match(implementation, /reviewModel=reviewer/);
+  assert.doesNotMatch(implementation, /investigateModel/);
+  assert.doesNotMatch(runArguments(DEFAULT_SETTINGS, { ...run, review: "supervisor" }, "auto"), /reviewModel/);
+});
+
+function deferred() {
+  let resolve!: (value: string) => void;
+  let reject!: (error: Error) => void;
+  const promise = new Promise<string>((res, rej) => { resolve = res; reject = rej; });
+  return { promise, resolve, reject };
+}
+
+test("deferred reads cannot replace another target, a later result or an update", async () => {
+  const a = latestResult<string>();
+  const b = latestResult<string>();
+  const slow = deferred();
+  const readingA = a.request(() => slow.promise);
+  const readingB = b.request(() => slow.promise);
+  assert.equal(b.getSnapshot().value, null);
+  await b.save(async () => "updated B");
+  slow.resolve("old");
+  await Promise.all([readingA, readingB]);
+  assert.deepEqual(b.getSnapshot(), { value: "updated B", error: null, saveError: null });
+  const failure = deferred();
+  const failing = b.request(() => failure.promise);
+  await b.request(async () => "latest B");
+  failure.reject(new Error("obsolete"));
+  await failing;
+  assert.deepEqual(b.getSnapshot(), { value: "latest B", error: null, saveError: null });
+});
+
+test("an initial read error is distinct from an empty result and can be retried", async () => {
+  const list = latestResult<string[]>();
+  await list.request(async () => { throw new Error("offline"); });
+  assert.deepEqual(list.getSnapshot(), { value: null, error: "offline", saveError: null });
+  await list.request(async () => []);
+  assert.deepEqual(list.getSnapshot(), { value: [], error: null, saveError: null });
+});
+
+test("realtime reads before and after a rejected save cannot hide its error", async () => {
+  const settings = latestResult<string>();
+  const update = deferred();
+  const saving = settings.save(() => update.promise);
+  await settings.request(async () => "refreshed");
+  update.reject(new Error("not saved"));
+  await saving;
+  assert.equal(settings.getSnapshot().saveError, "not saved");
+  await settings.request(async () => "newer");
+  assert.deepEqual(settings.getSnapshot(), { value: "newer", error: null, saveError: "not saved" });
+  await settings.save(async () => "saved");
+  assert.deepEqual(settings.getSnapshot(), { value: "saved", error: null, saveError: null });
+});

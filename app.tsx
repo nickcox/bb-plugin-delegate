@@ -47,12 +47,9 @@ import {
   TASK_SOURCES,
   TRACKER_VALUES,
   TRACKER_UPDATES_VALUES,
-  buildDelegateArguments,
   describeSettings,
   isSameAsThread,
-  buildDelegateMessage,
   checkDelegateRequest,
-  type DelegateRequest,
   type DelegateSettings,
   type ProfileRole,
   type TaskKind,
@@ -61,6 +58,8 @@ import {
   type Overrides,
   type SettingKey,
 } from "./settings.ts";
+import { runArguments, runFields, sendDelegate } from "./composer.ts";
+import { latestResult } from "./latest-result.ts";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -121,8 +120,6 @@ type Update = (
 /** The settings for a target (no ids for global), refreshed after any change. */
 function useDelegateSettings(target: Target | null) {
   const rpc = useRpc<typeof rpcContract>();
-  const [settings, setSettings] = useState<SettingsView | null>(null);
-  const [error, setError] = useState<string | null>(null);
   const hasTarget = target !== null;
   const threadId = target?.threadId;
   const projectId = target?.projectId;
@@ -135,37 +132,24 @@ function useDelegateSettings(target: Target | null) {
     }),
     [threadId, projectId],
   );
-  const report = (cause: unknown) =>
-    setError(cause instanceof Error ? cause.message : String(cause));
+  const result = useMemo(() => latestResult<SettingsView>(), [ids, hasTarget]);
+  const { value: settings, error, saveError } = useSyncExternalStore(result.subscribe, result.getSnapshot);
   const refetch = useCallback(() => {
-    if (!hasTarget) return;
-    rpc.call("settings_get", ids).then((result) => {
-      setSettings(result);
-      setError(null);
-    }, report);
-  }, [rpc, ids, hasTarget]);
+    if (hasTarget) void result.request(() => rpc.call("settings_get", ids));
+  }, [rpc, ids, hasTarget, result]);
   useEffect(refetch, [refetch]);
   useRealtime("settings-changed", refetch);
 
   const update: Update = useCallback(
-    async (level, change) => {
-      try {
-        setSettings(
-          await rpc.call("settings_update", {
-            ...ids,
-            level,
-            set: change.set ?? {},
-            unset: change.unset ?? [],
-          }),
-        );
-        setError(null);
-      } catch (cause) {
-        report(cause);
-      }
-    },
-    [rpc, ids],
+    (level, change) => result.save(() => rpc.call("settings_update", {
+      ...ids,
+      level,
+      set: change.set ?? {},
+      unset: change.unset ?? [],
+    })),
+    [rpc, ids, result],
   );
-  return { settings, error, update };
+  return { settings, error: saveError ?? error, update, refetch };
 }
 
 /** The thread or project a composer delegates from; null for other editors. */
@@ -178,50 +162,13 @@ function targetForComposer(composer: PluginComposerApi): Target | null {
   return null;
 }
 
-// --- Sending /delegate ------------------------------------------------------
-
-/**
- * Replace the draft with the `/delegate` message built from the request,
- * then send it. The command goes in as a skill pill, the same as picking it
- * from the `/` menu, so the provider loads the skill. The draft's own
- * @-mentions move with the draft text.
- */
-async function sendDelegate(
-  composer: PluginComposerApi,
-  request: Omit<DelegateRequest, "draft">,
-) {
-  const draft = composer.draft;
-  const command = "/delegate";
-  const { text, draftOffset } = buildDelegateMessage(command, {
-    ...request,
-    draft: draft.text,
-  });
-  composer.replace({
-    text,
-    mentions: [
-      {
-        kind: "command",
-        from: 0,
-        to: command.length,
-        label: "delegate",
-        trigger: "/",
-        name: "delegate",
-        source: "skill",
-        // bb lists skills, including plugin skills, with origin "user";
-        // "builtin" means the provider's own commands.
-        origin: "user",
-        argumentHint: null,
-      },
-      ...(draftOffset === null
-        ? []
-        : draft.mentions.map((mention) => ({
-            ...mention,
-            from: mention.from + draftOffset,
-            to: mention.to + draftOffset,
-          }))),
-    ],
-  });
-  await composer.submit();
+function LoadStatus({ error, retry }: { error: string | null; retry: () => void }) {
+  if (error === null) return <p className="text-sm text-muted-foreground">Loading settings…</p>;
+  return (
+    <div role="alert" className="text-sm text-destructive">
+      {error} <Button variant="ghost" size="sm" onClick={retry}>Retry</Button>
+    </div>
+  );
 }
 
 // --- Shared form controls ---------------------------------------------------
@@ -539,6 +486,7 @@ function SettingsFields({
   );
   const description = (field: SettingsField) =>
     runFields === undefined ? FIELD_DESCRIPTIONS[field] : undefined;
+  const passesLabel = runFields && !runFields.includes("implement") ? "Most follow-ups" : "Most fix passes";
   const landLabel = runFields === undefined ? "What to do with accepted work" : "Accepted work";
   const profileField = (role: ProfileRole) => (
     <div>
@@ -586,9 +534,9 @@ function SettingsFields({
       </Field>
     ),
     passes: (
-      <Field label="Most fix passes" description={description("passes")}>
+      <Field label={passesLabel} description={description("passes")}>
         <WholeNumberInput
-          label="Most fix passes"
+          label={passesLabel}
           value={values.passes}
           min={MIN_PASSES}
           max={MAX_PASSES}
@@ -823,29 +771,31 @@ function DelegateCardRow({
   threadId,
   projectId,
 }: ExperimentalThreadContextCardProps) {
-  const { settings } = useDelegateSettings({ threadId, projectId });
-  if (settings === null) return null;
+  const { settings, error, refetch } = useDelegateSettings({ threadId, projectId });
   return (
     <ThreadContextCardRow
       icon={ICON}
       label="Delegate"
-      trailing={`${settings.profiles.implement.model || "same model"} · ${settings.values.passes}`}
-      title={describeSettings(settings.values)}
-      onClick={() => setOpenDialogTarget({ threadId, projectId })}
+      trailing={settings ? `${settings.profiles.implement.model || "same model"} · ${settings.values.passes}` : error ? "Retry" : "Loading…"}
+      title={settings ? describeSettings(settings.values) : error ?? "Loading settings…"}
+      onClick={settings === null && error !== null ? refetch : () => setOpenDialogTarget({ threadId, projectId })}
     />
   );
 }
 
 function SettingsDialogOverlay() {
   const target = useOpenDialogTarget();
-  const { settings, error, update } = useDelegateSettings(target);
-  // Wait for this thread's values rather than show the last thread's.
-  if (
-    target === null ||
-    settings === null ||
-    settings.threadId !== (target.threadId ?? null)
-  ) {
-    return null;
+  const { settings, error, update, refetch } = useDelegateSettings(target);
+  if (target === null) return null;
+  if (settings === null) {
+    return (
+      <Dialog open onOpenChange={(open) => { if (!open) setOpenDialogTarget(null); }}>
+        <DialogContent>
+          <DialogTitle>Delegate settings</DialogTitle>
+          <LoadStatus error={error} retry={refetch} />
+        </DialogContent>
+      </Dialog>
+    );
   }
   return (
     <SettingsDialog
@@ -899,13 +849,6 @@ const SOURCE_LABELS: Record<TaskSource, string> = {
   task: "Task tracker",
 };
 
-/** The settings that matter for each kind of task. */
-const RUN_FIELDS: Record<TaskKind, readonly SettingsField[]> = {
-  auto: ["implement", "investigate", "reviewer", "review", "passes", "land", "split", "parallel"],
-  implement: ["implement", "reviewer", "review", "passes", "land", "split", "parallel"],
-  investigate: ["investigate", "split", "parallel"],
-};
-
 function RunDialogOverlay() {
   const target = useSyncExternalStore(
     (listener) => {
@@ -937,7 +880,7 @@ function RunDialog({ target }: { target: RunDialogTarget }) {
           <DialogTitle>Delegate</DialogTitle>
           <DialogDescription>Changes here apply to this run only.</DialogDescription>
         </DialogHeader>
-        <DelegateForm composer={composer} onClose={close} />
+        <DelegateForm key={JSON.stringify(targetForComposer(composer))} composer={composer} onClose={close} />
       </DialogContent>
     </Dialog>
   );
@@ -947,7 +890,7 @@ function DelegateForm({ composer, onClose }: {
   composer: PluginComposerApi;
   onClose: () => void;
 }) {
-  const { settings, error } = useDelegateSettings(targetForComposer(composer));
+  const { settings, error, refetch } = useDelegateSettings(targetForComposer(composer));
   const isNewThread = composer.scope.kind === "new-thread";
   // A new thread has no conversation to take the task from.
   const sources = TASK_SOURCES.filter(
@@ -963,11 +906,7 @@ function DelegateForm({ composer, onClose }: {
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
   if (settings === null) {
-    return (
-      <p className="text-sm text-muted-foreground">
-        {error ?? "Loading settings…"}
-      </p>
-    );
+    return <LoadStatus error={error} retry={refetch} />;
   }
   const problem = checkDelegateRequest({
     source,
@@ -986,7 +925,7 @@ function DelegateForm({ composer, onClose }: {
     setSendError(null);
     try {
       await sendDelegate(composer, {
-        settingsText: buildDelegateArguments(settings.values, run, ""),
+        settingsText: runArguments(settings.values, run, kind),
         kind,
         source,
         reference,
@@ -1057,7 +996,7 @@ function DelegateForm({ composer, onClose }: {
             review: savedIssue("review"),
           }}
           composerSelection={composer.selection}
-          runFields={RUN_FIELDS[kind]}
+          runFields={runFields(kind, run.review ?? settings.values.review)}
           onChange={(set) => setRun((current) => ({ ...current, ...set }))}
         />
       </div>
@@ -1097,37 +1036,68 @@ function DelegateForm({ composer, onClose }: {
 // --- Settings page ----------------------------------------------------------
 
 function GlobalSettingsSection() {
-  const { settings, error, update } = useDelegateSettings({});
-  if (settings === null && error === null) {
-    return <p className="text-sm text-muted-foreground">Loading settings…</p>;
-  }
+  const { settings, error, update, refetch } = useDelegateSettings({});
+  if (settings === null) return <LoadStatus error={error} retry={refetch} />;
   return (
     <>
       {error === null ? null : (
         <p role="alert" className="text-sm text-destructive">{error}</p>
       )}
-      {settings === null ? null : (
-        <LevelSettings level="global" settings={settings} update={update} />
-      )}
+      <LevelSettings level="global" settings={settings} update={update} />
     </>
+  );
+}
+
+type ProjectOverrides = { projectId: string; name: string; overrides: Overrides };
+
+function ResetProject({ project, refetch }: { project: ProjectOverrides; refetch: () => void }) {
+  const rpc = useRpc<typeof rpcContract>();
+  const [error, setError] = useState<string | null>(null);
+  const [pending, setPending] = useState(false);
+  async function reset() {
+    setPending(true);
+    setError(null);
+    try {
+      await rpc.call("settings_update", {
+        projectId: project.projectId,
+        level: "project",
+        set: {},
+        unset: Object.keys(project.overrides) as SettingKey[],
+      });
+      refetch();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setPending(false);
+    }
+  }
+  return (
+    <div>
+      <Button
+        variant="ghost"
+        size="sm"
+        aria-label={`Reset ${project.name} to the values for ${LEVEL_LABELS.global}`}
+        disabled={pending}
+        onClick={() => void reset()}
+      >
+        Reset
+      </Button>
+      {error !== null && <p role="alert" className="text-sm text-destructive">Could not reset {project.name}: {error}</p>}
+    </div>
   );
 }
 
 function ProjectOverridesSection() {
   const rpc = useRpc<typeof rpcContract>();
-  const [projects, setProjects] = useState<
-    { projectId: string; name: string; overrides: Overrides }[] | null
-  >(null);
+  const result = useMemo(() => latestResult<ProjectOverrides[]>(), []);
+  const { value: projects, error } = useSyncExternalStore(result.subscribe, result.getSnapshot);
   const refetch = useCallback(() => {
-    rpc.call("project_overrides_list", null).then(
-      (result) => setProjects(result.projects),
-      () => setProjects([]),
-    );
-  }, [rpc]);
+    void result.request(async () => (await rpc.call("project_overrides_list", null)).projects);
+  }, [rpc, result]);
   useEffect(refetch, [refetch]);
   useRealtime("settings-changed", refetch);
 
-  if (projects === null) return null;
+  if (projects === null || error !== null) return <LoadStatus error={error} retry={refetch} />;
   if (projects.length === 0) {
     return (
       <p className="text-sm text-muted-foreground">
@@ -1151,23 +1121,7 @@ function ProjectOverridesSection() {
                 .join(" · ")}
             </p>
           </div>
-          <Button
-            variant="ghost"
-            size="sm"
-            aria-label={`Reset ${project.name} to the values for ${LEVEL_LABELS.global}`}
-            onClick={() =>
-              void rpc
-                .call("settings_update", {
-                  projectId: project.projectId,
-                  level: "project",
-                  set: {},
-                  unset: Object.keys(project.overrides) as SettingKey[],
-                })
-                .then(refetch, refetch)
-            }
-          >
-            Reset
-          </Button>
+          <ResetProject project={project} refetch={refetch} />
         </li>
       ))}
     </ul>
@@ -1208,7 +1162,7 @@ export default definePluginApp((app) => {
         id: "delegate",
         label: "Send as delegated task",
         icon: ICON,
-        disabled: (composer) => targetForComposer(composer) === null,
+        disabled: (composer) => composer.isRunning || composer.isSubmitting || targetForComposer(composer) === null,
         // The skill reads the saved settings itself, so the message carries
         // only the task.
         run: ({ composer }) =>
