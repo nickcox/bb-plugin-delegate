@@ -56,7 +56,7 @@ test("Markdown and task pickers in the run dialog", async t => {
   global.sdk = {
     threads: { get: async () => ({ environmentId: "e" }) },
     environments: {
-      get: async () => ({ hostId: "remote", path: "/tree", status: "ready" }),
+      get: async ({ environmentId }) => ({ id: environmentId, projectId: "p", hostId: "remote", path: "/tree", status: "ready", isWorktree: true }),
       paths: async ({ query, signal }) => {
         if (offline) throw Error("offline");
         if (query === "One.md") { searching = signal; await slowSearch.promise; }

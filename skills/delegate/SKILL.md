@@ -155,28 +155,30 @@ Write each brief to `$BB_THREAD_STORAGE/delegate/<task>/brief.md`. The child can
 - **Goal** – what to build, change or find out, and why.
 - **Acceptance criteria** – the criteria or questions from step 1.
 - **Context** – files, specification sections and existing code to read first.
-- **Constraints** – stay within the task; follow the repository's AGENTS.md; do not change unrelated files.
+- **Constraints** – stay within the task; follow the repository's AGENTS.md; do not change unrelated files. Preserve existing staged, unstaged and untracked work. Never clean, restore, stash, discard or commit someone else's changes. Report unexplained changes instead of assuming they are yours.
 - **Questions** – if something is unclear and guessing would change the result, stop and ask in your final reply instead of guessing.
 
 For an implementation, also:
 
 - **Checks** – the commands to run before finishing. If the fix follows a bug investigation, turn the reproduction into a regression test.
-- **Git** – give the expected starting SHA and require the child to check HEAD against it before editing. Stop on a mismatch. Commit on the worktree's branch; do not push, merge, rebase onto other branches or touch the base branch. Make fixes in new commits rather than amending, so each pass can be reviewed on its own.
+- **Git** – give the expected starting SHA and require the child to check HEAD and confirm a clean worktree before editing. Stop on a mismatch or unexpected changes. Commit on the worktree's branch; do not push, merge, rebase onto other branches or touch the base branch. Make fixes in new commits rather than amending, so each pass can be reviewed on its own.
 - **Final reply** – a summary of the change, the commits made, each check run and its result, any deviation from the brief, and any open questions.
 
 For an investigation, also:
 
-- **No changes** – do not commit or leave changes in the project. Temporary scripts or reproductions are fine if you delete them afterwards.
+- **No changes** – do not commit. In the current environment, work read-only. Skip commands that write files, including generated output, and report what you could not verify. Only in a new isolated investigation worktree may you create temporary scripts or fixtures. Remove only those you created and can still identify as your own.
 - **Evidence** – back each finding with file paths and line numbers, commands run and their output, or reproduction steps. Separate observed facts from hypotheses.
 - **Bugs** – reproduce the bug as the user encountered it, or say why you could not and what you tried instead. Compare the failing path with a similar one that works and find where they first differ. Find the smallest change that makes the bug appear or disappear. Look for evidence that would disprove your leading explanation and report any you find.
 - **Final reply** – the report: a short answer to each question, the evidence, any options with their trade-offs and a recommendation, and what remains unknown.
 
-A new worktree starts from committed history, so it cannot see uncommitted changes in the current checkout. Check with `git status` before spawning:
+Before spawning, check HEAD and `git status --short --untracked-files=all`. For an investigation, compare the same workspace before and after the work. Have the investigator check its starting state too. Status alone can miss edits to an already modified file. Use local content hashes where needed, including for staged and untracked files. Do not copy sensitive diffs or file contents into records, briefs or reports.
+
+A new worktree starts from committed history, so it cannot see uncommitted changes in the current checkout:
 
 - If the task concerns uncommitted work (for example "why does my current change fail?"), run an investigation in the current environment instead of a worktree, with `--environment "$BB_ENVIRONMENT_ID"` in place of the entire `--machine … --base-branch …` line, and tell the investigator not to change any files.
 - If an implementation depends on uncommitted changes, stop and ask the user to commit them, or to confirm that the task should start without them.
 
-By default, spawn in a new worktree. Use `--role implement` for changes or `--role investigate` for answers. Read the brief locally and pass its contents as one quoted argument:
+By default, spawn in a new worktree. For implementation, `--environment` is allowed only for a ready bb-managed Git worktree in the same project, never an ordinary checkout. Use `--role implement` for changes or `--role investigate` for answers. Read the brief locally and pass its contents as one quoted argument:
 
 ```sh
 bb delegate spawn --json --role implement \
@@ -201,7 +203,9 @@ For an implementation:
    - the change follows the repository's conventions and AGENTS.md
    - anything the implementer reported as a deviation or open question is resolved
 
-For an investigation, save the report to `$BB_THREAD_STORAGE/delegate/<task>/report.md` and confirm that it answers every question, that its key claims hold when you check the cited files or rerun the cited commands, and that the worktree has no changes left in it. For a bug, check that the proposed cause explains both why the reproduction fails and why the similar path works. If it does not, send a follow-up question (step 5).
+For an investigation, save the report to `$BB_THREAD_STORAGE/delegate/<task>/report.md`. Confirm it answers every question and check its key claims against the cited files or commands. Apply the same read-only rules when verifying the report. For a bug, check that the proposed cause explains both why the reproduction fails and why the similar path works. If it does not, send a follow-up question (step 5).
+
+Compare the investigation’s final HEAD, staged, unstaged and untracked work with the starting state. Never require a checkout that started dirty to become clean. If changes are unexplained or you cannot establish what changed, report that and stop for the user. Do not undo changes or archive the affected worktree.
 
 If the child asked a question, answer it from the task, the code or sensible defaults when you can, and send the answer back. That does not count as a fix pass. Escalate only questions that are genuinely the user's to decide.
 
@@ -272,7 +276,7 @@ For `ff` and `pr`, immediately before acting, verify the repository, clean workt
 
 Fast-forward parallel branches one at a time, rechecking the destination after each. Independent PRs target the agreed base, not each other. For a stacked PR, verify the agreed prerequisite branch exists remotely at the accepted SHA. If it does not, ask rather than publishing another branch or changing the target.
 
-Do not archive accepted implementation threads unless the work has landed. Archiving removes the worktree after a few minutes. Archive investigation and review threads once you have saved their reports.
+Do not archive accepted implementation threads unless the work has landed. Archiving removes the worktree after a few minutes. Archive investigation and review threads only after saving their reports and resolving any unexplained changes with the user.
 
 Finish with a short report for each task: the child thread as `@thread:<id>`, the kind, and then:
 

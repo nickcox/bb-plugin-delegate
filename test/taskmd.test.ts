@@ -89,6 +89,14 @@ test("a locally excluded config selects the original checkout only until the wor
   const local = { tracker: "taskmd", root, tasks: [], truncated: false };
   assert.deepEqual(await check(), { tracker: "bb-tasks" });
   assert.deepEqual(await check(false), local);
+  const unknown = (auto: boolean, checkOnly: boolean) => worker.experimental_call("taskmd", {
+    root, checkoutRoot: null, auto, checkOnly,
+  });
+  for (const auto of [true, false]) {
+    assert.deepEqual(await unknown(auto, false), { error: "worktree" });
+    assert.deepEqual(await unknown(auto, true), { error: "worktree" });
+  }
+  assert.deepEqual(listed, []);
   const config = join(checkoutRoot, ".taskmd.yaml");
   await mkdir(config);
   for (const auto of [true, false]) {
@@ -117,6 +125,7 @@ test("a locally excluded config selects the original checkout only until the wor
   assert.deepEqual(listed.at(-1), [root, root]);
   await rm(here);
   await writeFile(here, "");
+  for (const auto of [true, false]) assert.deepEqual(await unknown(auto, true), local);
   assert.deepEqual(await check(), local);
   await rm(config);
   await mkdir(config);

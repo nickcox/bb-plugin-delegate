@@ -28,7 +28,7 @@ async function setup(t: test.TestContext) {
   const sdk = harness.inspection.sdk;
   sdk.stub("threads.get", () => makeThreadResponse({ id: thread.threadId, projectId, environmentId: "env_a" }));
   sdk.stub("threads.getPluginMetadata", () => null);
-  sdk.stub("environments.get", () => ({ projectId, status: "ready", hostId: "remote", path: "/work/" }));
+  sdk.stub("environments.get", () => ({ projectId, status: "ready", hostId: "remote", path: "/work/", isWorktree: false }));
   sdk.stub("projects.get", () => ({ id: projectId, sources: [
     { hostId: "other", path: "/other" }, { hostId: "primary", path: "/main" },
   ] }));
@@ -137,6 +137,30 @@ test("selected, primary and reused workspaces route auto detection to their own 
     ["remote", { root: "/work/", auto: true, checkOnly: false }],
   ]);
   assert.equal(sdk.callsTo("threads.get").length, 0);
+});
+
+test("unknown worktree status permits local taskmd but never a fallback tracker", async t => {
+  const { sdk, machine, discover, hostCalls, calls } = await setup(t);
+  for (const isWorktree of [undefined, null, "false", 0]) {
+    sdk.stub("environments.get", () => ({ projectId, status: "ready", hostId: "remote", path: "/tree", isWorktree }));
+    for (const workspace of [thread, { kind: "reuse", environmentId: "tree" }]) {
+      for (const tracker of ["auto", "taskmd"]) {
+        const input = { ...scope, workspace, tracker, override: true };
+        machine.reply = () => ({ tracker: "bb-tasks" });
+        const result = await discover(input);
+        assert.ok("message" in result && result.message.includes("isWorktree"));
+        assert.deepEqual(hostCalls.at(-1)?.input, { root: "/tree", checkoutRoot: null, auto: tracker === "auto", checkOnly: false });
+        machine.reply = () => ({ tracker: "taskmd", root: "/tree", tasks: [], truncated: false });
+        assert.ok("tasks" in await discover(input));
+      }
+    }
+  }
+  assert.equal(calls.length, 0);
+  assert.equal(sdk.callsTo("projects.get").length, 0);
+  const before = hostCalls.length;
+  assert.ok("tasks" in await discover(explicit));
+  assert.ok("tasks" in await discover({ ...explicit, workspace: { kind: "reuse", environmentId: "tree" } }));
+  assert.equal(hostCalls.length, before);
 });
 
 test("current and reused worktrees use only this project's same-machine source and recheck its identity", async t => {

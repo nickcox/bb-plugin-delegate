@@ -22,7 +22,11 @@ async function setup(t: TestContext, onDiscovery?: (signal: AbortSignal) => void
     choices: ["medium", "high"],
     available: true,
     error: false,
-    projectId: "project",
+    environment: {
+      id: "implementation", projectId: "project", hostId: "review-machine", path: "/worktree",
+      status: "ready", lifecycle: { phase: "active", retireAt: null, teardown: null }, hostLifecycle: "active",
+      isGitRepo: true, isWorktree: true, managed: true,
+    },
   };
   const { bb, harness } = createFakePluginHost({
     pluginId: "delegate",
@@ -45,7 +49,7 @@ async function setup(t: TestContext, onDiscovery?: (signal: AbortSignal) => void
         },
       },
       environments: {
-        get: async () => ({ projectId: state.projectId, hostId: "review-machine" }),
+        get: async () => state.environment,
       },
       system: {
         executionOptions: async ({ signal, ...query }: { signal: AbortSignal } & Record<string, unknown>) => {
@@ -102,6 +106,42 @@ test("each worktree spawn reads current settings at all levels and current threa
   assert.deepEqual(children.map(({ model, reasoningLevel }) => [model, reasoningLevel]), [
     ["astra", "high"], ["sol", "high"], ["astra", "medium"], ["sol", "high"],
   ]);
+});
+
+test("implementation reuse requires a confirmed ready managed Git worktree before discovery or spawn", async t => {
+  const { state, children, queries, run, spawn, harness } = await setup(t);
+  const ready = state.environment;
+  for (const change of [
+    { isWorktree: false, managed: false }, { isWorktree: false }, { managed: false },
+    { isWorktree: undefined }, { managed: undefined }, { managed: "true" }, { isWorktree: 1 },
+    { isGitRepo: false }, { status: "creating" }, { status: undefined }, { hostLifecycle: "removed" },
+    { lifecycle: { phase: "retiring" } }, { lifecycle: undefined }, { path: null }, { id: "other" },
+  ]) {
+    Object.assign(state, { environment: { ...ready, ...change } });
+    const result = await run(["implement", ...reuse]);
+    assert.notEqual(result.exitCode, 0);
+    assert.match(result.stderr ?? "", /managed Git worktree.*--machine.*--base-branch/);
+  }
+  for (const change of [{ projectId: "other" }, { hostId: "" }]) {
+    state.environment = { ...ready, ...change };
+    for (const role of ["implement", "review", "investigate"]) {
+      assert.notEqual((await run([role, ...reuse])).exitCode, 0);
+    }
+  }
+  harness.inspection.sdk.stub("environments.get", async () => { throw Error("offline"); });
+  assert.notEqual((await run(["implement", ...reuse])).exitCode, 0);
+  assert.equal(queries.length, 0);
+  assert.equal(children.length, 0);
+  harness.inspection.sdk.stub("environments.get", () => ready);
+  await spawn("implement", ...reuse);
+  assert.deepEqual(children[0]?.environment, { type: "reuse", environmentId: "implementation" });
+});
+
+test("investigation and review can reuse an ordinary same-project checkout", async t => {
+  const { state, spawn, children } = await setup(t);
+  Object.assign(state.environment, { isWorktree: false, managed: false, path: "/checkout" });
+  for (const role of ["investigate", "review"]) await spawn(role, ...reuse);
+  assert.deepEqual(children.map(child => child.environment), Array(2).fill({ type: "reuse", environmentId: "implementation" }));
 });
 
 test("an explicit Opus investigation uses the existing environment for discovery and does not persist", async (t) => {
@@ -185,7 +225,7 @@ test("invalid context, flags, destinations and unverified profiles never spawn",
     ["--override", "investigateProvider=unknown", ...reason], ["--override", "investigateModel=missing", ...reason],
     ["--override", "investigateReasoning=low", ...reason], [...override, "--override", "investigateReasoning=same", ...reason],
   ]) assert.notEqual((await run([...args, ...extra])).exitCode, 0, extra.join(" "));
-  state.projectId = "other";
+  state.environment.projectId = "other";
   assert.notEqual((await run(["review", ...reuse])).exitCode, 0);
   for (const change of [
     { discovery: "unknown" }, { discovery: undefined, choices: [] },

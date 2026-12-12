@@ -58,7 +58,7 @@ With **No tracker**, choose another tracker or change the task source before sen
 
 #### taskmd suggestions
 
-Delegate runs `taskmd list --format json --no-color` on the workspace machine, not on the bb server. It runs in the chosen tracker directory and keeps taskmd’s default unified worktree reads. Explicit taskmd lets the CLI handle an existing local config, including a symlink. Only if the worktree config is missing does it check the project checkout on the same machine. Both modes require a regular config there and report a broken checkout, symlink or access error instead of switching locations. With neither config, explicit taskmd runs in the workspace using normal CLI lookup, which can find `.taskmd.yaml` in a parent folder. The list includes blocked and in-progress tasks, not just ready work. Delegate excludes completed and cancelled tasks and shows up to 2,000 distinct IDs. It checks the workspace and tracker again before sending a selection, without listing tasks again. Manual entries keep your tracker setting, including automatic detection.
+Delegate runs `taskmd list --format json --no-color` on the workspace machine, not on the bb server. It runs in the chosen tracker directory and keeps taskmd’s default unified worktree reads. Explicit taskmd lets the CLI handle an existing local config, including a symlink. Only if the worktree config is missing does it check the project checkout on the same machine. If the local config is absent and bb can’t confirm whether the workspace is a worktree, both modes stop with an error. Both require a regular config in the fallback checkout and report a broken checkout, symlink or access error instead of switching locations. With neither config, explicit taskmd runs in the workspace using normal CLI lookup, which can find `.taskmd.yaml` in a parent folder. The list includes blocked and in-progress tasks, not just ready work. Delegate excludes completed and cancelled tasks and shows up to 2,000 distinct IDs. It checks the workspace and tracker again before sending a selection, without listing tasks again. Manual entries keep your tracker setting, including automatic detection.
 
 - Use a trusted native installation on macOS or Linux. Delegate checks `/opt/homebrew/bin/taskmd` on macOS, then `/usr/local/bin/taskmd` and `/usr/bin/taskmd`. It accepts macOS Homebrew links to the taskmd Cellar. It ignores `PATH`, shell wrappers, other link targets and binaries inside the workspace. The installation directories and system Git must be trustworthy. Delegate doesn’t verify publisher signatures or sandbox taskmd’s file reads.
 - The picker supplies a minimal environment with `/usr/bin:/bin` for Git, without your shell, home directory variable or `TASKMD_*` overrides. The supervisor’s own CLI environment can differ. The picker stops after 10 seconds or 4 MiB of combined output. It doesn’t automatically retry.
@@ -87,11 +87,11 @@ With `split=auto`, the supervisor can divide a request into tasks. It runs them 
 
 Independent worktrees start at the same verified commit. Dependent work waits for the prerequisite to pass review and starts at its accepted commit. Starting there doesn’t authorise changes to the prerequisite branch. The supervisor records the intended destination separately.
 
-Worktrees start from committed history. If an implementation needs local edits, the supervisor asks you to commit them or confirm that it should start without them. An investigator examining uncommitted changes works read-only in the current environment instead.
+Worktrees start from committed history. If an implementation needs local edits, the supervisor asks you to commit them or confirm that it should start without them. An investigator examining uncommitted changes works read-only in the current environment instead. The supervisor also uses read-only checks there. Temporary scripts or fixtures for an investigation are allowed only in a new isolated worktree.
 
 ## Review and fixes
 
-The supervisor reads the diff and runs the checks itself. For investigations it checks the answers against the cited files, reproduction steps or command output. It also checks that children haven’t left uncommitted changes.
+The supervisor reads the diff and runs the checks itself. For investigations it checks the answers against the cited files, reproduction steps or command output. Implementations must start and finish in a clean worktree. For investigations the supervisor compares the final state with the starting state, including staged, unstaged and untracked files. It preserves existing work, reports unexplained changes rather than undoing them and keeps sensitive diffs out of task records and reports.
 
 Independent review adds a read-only reviewer in the implementer’s environment after the supervisor’s own review passes. The reviewer gets a separate thread even if it uses the same model. The supervisor decides which findings need fixes. A request for a new feature outside the task goes back to you or into the report as a possible follow-up.
 
@@ -126,7 +126,7 @@ Before a fast-forward or PR, the supervisor checks the repository, clean worktre
 
 Fast-forwards run one at a time. Independent PRs target the agreed base. A stacked PR needs the prerequisite branch on the remote at the accepted commit. The supervisor verifies the remote tips before opening a PR and checks its base, head commit and URL afterwards.
 
-The final report links each child and lists commits, checks, fix passes and review results, or investigation findings, evidence, recommendations and remaining questions. Keep unlanded implementation threads unarchived. Archiving removes the worktree after a few minutes. The supervisor can archive investigators and reviewers once it has saved their reports.
+The final report links each child and lists commits, checks, fix passes and review results, or investigation findings, evidence, recommendations and remaining questions. Keep unlanded implementation threads unarchived. Archiving removes the worktree after a few minutes. The supervisor can archive investigators and reviewers once it has saved their reports and resolved any unexplained changes.
 
 ## Catch up
 
@@ -218,7 +218,7 @@ Only the nine [profile keys](#models-and-reasoning) are valid with `--override`.
 
 The supervisor uses `bb delegate spawn` for `implement`, `investigate` and `review`. It always uses the calling thread as the parent, enables automatic notifications and uses that thread’s project. Each call resolves the role profile from current settings and supervisor defaults. Don’t copy model arguments from saved settings or earlier commands.
 
-For a new worktree, supply both `--machine` and `--base-branch`. To reuse an environment in the same project, supply `--environment` instead. For example, independent review uses the implementer’s environment. Pass the brief as text, not a server path. These shell examples read local files named by `$brief` and `$review_brief`:
+For a new worktree, supply both `--machine` and `--base-branch`. To reuse an environment in the same project, supply `--environment` instead. For `implement`, this must be a ready bb-managed Git worktree. Investigators and reviewers can also reuse ordinary checkouts. For example, independent review uses the implementer’s environment. Pass the brief as text, not a server path. These shell examples read local files named by `$brief` and `$review_brief`:
 
 ```sh
 bb delegate spawn --role implement --machine "<machine-id>" --base-branch "<base-ref>" \

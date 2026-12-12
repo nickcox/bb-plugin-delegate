@@ -601,7 +601,7 @@ export default async function plugin(bb: BbPluginApi) {
             role: { type: "enum", required: true, values: ["implement", "investigate", "review"], description: "Child role" },
             title: { type: "string", required: true, description: "Child thread title" },
             prompt: { type: "string", required: true, description: "Brief text, not a filename" },
-            environment: { type: "string", description: "Existing environment ID instead of a new worktree" },
+            environment: { type: "string", description: "Same-project environment ID (implement requires a ready bb-managed Git worktree)" },
             machine: { type: "string", description: "Machine ID for a new worktree" },
             "base-branch": { type: "string", description: "Base ref for a new worktree" },
             override: { type: "string", repeatable: true, description: "Explicit run-only role key=value" },
@@ -628,9 +628,26 @@ export default async function plugin(bb: BbPluginApi) {
             const signal = ctx.signal ? AbortSignal.any([ctx.signal, catalogueAbort.signal]) : catalogueAbort.signal;
             let scope: SpawnScope;
             if (environmentId?.trim() && machine === undefined && base === undefined) {
-              const existing = await bb.sdk.environments.get({ environmentId });
-              if (existing.projectId !== projectId || !existing.hostId) {
-                throw new PluginCliError("Expected an environment in the supervisor's project with a machine.", {
+              let existing;
+              try {
+                existing = await bb.sdk.environments.get({ environmentId, signal });
+              } catch {
+                signal.throwIfAborted();
+                throw new PluginCliError("Could not verify --environment. Check the environment ID and machine access.", {
+                  code: "invalid_environment",
+                });
+              }
+              signal.throwIfAborted();
+              if (!existing || existing.projectId !== projectId || typeof existing.hostId !== "string" || !existing.hostId.trim()) {
+                throw new PluginCliError("Choose an accessible environment in the supervisor's project with a machine.", {
+                  code: "invalid_environment",
+                });
+              }
+              if (role === "implement" && (existing.id !== environmentId || existing.status !== "ready" ||
+                  existing.lifecycle?.phase !== "active" || existing.hostLifecycle !== "active" ||
+                  existing.isGitRepo !== true || existing.isWorktree !== true || existing.managed !== true ||
+                  typeof existing.path !== "string" || !existing.path.trim())) {
+                throw new PluginCliError("Implementation requires a ready bb-managed Git worktree. Use --machine and --base-branch to create one.", {
                   code: "invalid_environment",
                 });
               }

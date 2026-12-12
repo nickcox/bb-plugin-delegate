@@ -8,6 +8,8 @@ const thread = { scope: { kind: "thread", threadId: "t" }, selection: null } as 
 const scope = { kind: "new-thread", projectId: "p" } as const;
 const workspace = fileWorkspace(thread, "remote");
 const project = fileWorkspace({ scope, selection: null }, null);
+const reuse = fileWorkspace({ scope, selection: { environment: { type: "reuse", environmentId: "tree" } } }, null);
+const ready = { id: "tree", projectId: "p", hostId: "machine", path: "/tree", status: "ready", isWorktree: true };
 const plan = "docs/Release plan.MD";
 const file = (path: string, folderPath: string | null = null) => ({
   path, folderPath, name: path.split("/").at(-1)!, kind: "file" as const, positions: [], score: 0,
@@ -21,7 +23,7 @@ function fake() {
     environments: { paths: async () => page },
     projects: { paths: async () => page },
   } });
-  harness.stub("environments.get", () => ({ hostId: "machine", path: "/tree", status: "ready" }));
+  harness.stub("environments.get", ({ environmentId }: { environmentId: string }) => ({ ...ready, id: environmentId }));
   harness.stub("projects.get", () => ({ sources: [
     { hostId: "machine", path: "/checkout", isDefault: true },
     { hostId: "primary", path: "/main" },
@@ -60,11 +62,10 @@ test("extra-folder paths are excluded even when they duplicate main paths", asyn
 
 test("new threads search and verify the selected environment, host or primary checkout", async () => {
   const { sdk, harness } = fake();
-  const reuse = fileWorkspace({ scope, selection: { environment: { type: "reuse", environmentId: "tree" } } }, null);
   await markdownFiles(sdk, reuse, "plan.md", signal);
   await validateMarkdownFile(sdk, reuse, plan, signal);
   assert.deepEqual(harness.callsTo("environments.paths"), [[{ ...options, query: "plan.md", environmentId: "tree" }]]);
-  assert.deepEqual(harness.callsTo("environments.get"), [[{ environmentId: "tree", signal }]]);
+  assert.deepEqual(harness.callsTo("environments.get"), Array(2).fill([{ environmentId: "tree", signal }]));
   const host = fileWorkspace({ scope, selection: { environment: {
     type: "host", hostId: "machine", workspace: { type: "managed-worktree", baseBranch: { kind: "default" } },
   } } }, null);
@@ -82,6 +83,45 @@ test("new threads search and verify the selected environment, host or primary ch
     { hostId: rootPath === "/main" ? "primary" : "machine", rootPath, path: `${rootPath}/${plan}`, signal },
   ]));
   assert.equal(harness.callsTo("threads.get").length, 0);
+});
+
+test("reuse verifies the selected project and ready workspace before searching or reading a pasted path", async () => {
+  for (const change of [{ projectId: "other" }, { projectId: undefined }, { id: "other" }, { status: "creating" },
+    { hostId: null }, { path: null }, null, undefined]) {
+    const { sdk, harness } = fake();
+    harness.stub("environments.get", async () => {
+      if (change === undefined) throw Error("offline");
+      return change && { ...ready, ...change };
+    });
+    await assert.rejects(markdownFiles(sdk, reuse, "", signal), /not available/);
+    await assert.rejects(validateMarkdownFile(sdk, reuse, "ignored.md", signal), /not available/);
+    assert.equal(harness.callsTo("environments.paths").length, 0);
+    assert.equal(harness.callsTo("projects.paths").length, 0);
+    assert.equal(harness.callsTo("files.read").length, 0);
+  }
+});
+
+test("reuse rejects a missing ID and rechecks project ownership after a successful search", async () => {
+  const { sdk, harness } = fake();
+  const missing = fileWorkspace({ scope, selection: { environment: { type: "reuse", environmentId: "" } } }, null);
+  await assert.rejects(markdownFiles(sdk, missing, "", signal), /Choose an existing workspace/);
+  await assert.rejects(validateMarkdownFile(sdk, missing, plan, signal), /Choose an existing workspace/);
+  assert.equal(harness.calls.length, 0);
+  await markdownFiles(sdk, reuse, "plan.md", signal);
+  harness.stub("environments.get", () => ({ ...ready, projectId: "other" }));
+  await assert.rejects(validateMarkdownFile(sdk, reuse, plan, signal), /not available/);
+  assert.equal(harness.callsTo("files.read").length, 0);
+});
+
+test("cancelled reuse lookups never start workspace searches or reads", async () => {
+  const { sdk, harness } = fake();
+  for (const operation of [markdownFiles, validateMarkdownFile]) {
+    const controller = new AbortController();
+    harness.stub("environments.get", () => { controller.abort(); return ready; });
+    await assert.rejects(operation(sdk, reuse, plan, controller.signal), { name: "AbortError" });
+  }
+  assert.equal(harness.callsTo("environments.paths").length, 0);
+  assert.equal(harness.callsTo("files.read").length, 0);
 });
 
 test("a prospective custom or personal folder cannot use the project checkout", async () => {

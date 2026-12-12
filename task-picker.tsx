@@ -13,6 +13,7 @@ function taskScope(settings: SettingsView | null, workspace: Workspace, override
   const tracker = override ?? settings?.values.tracker;
   if (!settings?.projectId || (tracker !== "auto" && tracker !== "bb-tasks" && tracker !== "taskmd")) return null;
   const { threadId, projectId, environmentId } = settings;
+  if ("projectId" in workspace && workspace.projectId !== projectId) return null;
   return {
     projectId, tracker, override: override !== undefined && override !== settings.values.tracker,
     workspace: threadId ? { kind: "thread", threadId, environmentId }

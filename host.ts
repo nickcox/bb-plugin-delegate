@@ -36,6 +36,7 @@ export function createTaskmdHost(list: (root: string, signal: AbortSignal, works
           const workspace = await directory(input.root);
           let root = workspace;
           if ((input.auto || input.checkoutRoot !== undefined) && !await hasConfig(workspace, input.auto)) {
+            if (input.checkoutRoot === null) return { error: "worktree" };
             if (input.checkoutRoot !== undefined) {
               const checkout = await directory(input.checkoutRoot);
               if (await hasConfig(checkout)) root = checkout;

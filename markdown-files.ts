@@ -4,7 +4,8 @@ type Composer = Pick<PluginComposerApi, "scope" | "selection">;
 type Sdk = ReturnType<typeof useSdk>;
 export const SEARCH_LIMIT = 256;
 export type Workspace =
-  | { environmentId: string; threadId?: string; hint?: never }
+  | { environmentId: string; threadId: string; hint?: never }
+  | { environmentId: string; projectId: string; hint?: never }
   | { projectId: string; hostId?: string; hint: string }
   | { unavailable: true; hint: string };
 
@@ -21,7 +22,10 @@ export function fileWorkspace({ scope, selection }: Composer, environmentId: str
     return { unavailable: true, hint: "No workspace is available for this composer." };
   }
   const environment = selection?.environment;
-  if (environment?.type === "reuse") return { environmentId: environment.environmentId };
+  if (environment?.type === "reuse") {
+    if (!environment.environmentId?.trim()) return { unavailable: true, hint: "Choose an existing workspace first." };
+    return { environmentId: environment.environmentId, projectId: scope.projectId };
+  }
   const startFirst = { unavailable: true, hint: "Start the thread first to search the selected folder." } as const;
   let hostId: string | undefined;
   if (environment?.type === "host") {
@@ -86,6 +90,10 @@ export async function markdownFiles(sdk: Sdk, workspace: Workspace, query: strin
   if (query.length > SEARCH_LIMIT) {
     throw new Error(`Search is limited to ${SEARCH_LIMIT} characters. Paste the full path and choose Delegate to check it directly.`);
   }
+  if ("environmentId" in workspace && "projectId" in workspace) {
+    await readRoot(sdk, workspace, signal);
+    signal.throwIfAborted();
+  }
   const results = await Promise.all(searchTerms(query).map(text => {
     // bb 0.51 supports folders and folderPath but SDK 0.6.157 omits their types.
     const options = {
@@ -111,8 +119,20 @@ export async function markdownFiles(sdk: Sdk, workspace: Workspace, query: strin
 async function readRoot(sdk: Sdk, workspace: Workspace, signal: AbortSignal) {
   if ("unavailable" in workspace) throw new Error(workspace.hint);
   if ("environmentId" in workspace) {
-    const environment = await sdk.environments.get({ environmentId: workspace.environmentId, signal });
-    if (environment.status === "ready" && environment.hostId && environment.path) {
+    signal.throwIfAborted();
+    let environment;
+    try {
+      environment = await sdk.environments.get({ environmentId: workspace.environmentId, signal });
+    } catch {
+      signal.throwIfAborted();
+      throw new Error("The workspace is not available. Start or reopen the thread and try again.");
+    }
+    signal.throwIfAborted();
+    if ("projectId" in workspace &&
+        (environment?.id !== workspace.environmentId || environment.projectId !== workspace.projectId)) {
+      throw new Error("The selected workspace is not available in this project. Reopen Delegate.");
+    }
+    if (environment?.status === "ready" && environment.hostId?.trim() && environment.path?.trim()) {
       return { hostId: environment.hostId, rootPath: environment.path };
     }
   } else {

@@ -73,7 +73,8 @@ async function resolveWorkspace(sdk: Sdk, scope: TaskScope, signal: AbortSignal)
   const { workspace, projectId, tracker } = scope;
   let root: string | null | undefined;
   let hostId: string | null | undefined;
-  let checkoutRoot: string | undefined;
+  // null means we cannot tell whether a fallback checkout is eligible.
+  let checkoutRoot: string | null | undefined;
   if (workspace.kind === "thread" && tracker === "bb-tasks") return tracker;
   if (workspace.kind === "reuse" || workspace.kind === "thread") {
     if (!workspace.environmentId) return "unavailable";
@@ -83,7 +84,10 @@ async function resolveWorkspace(sdk: Sdk, scope: TaskScope, signal: AbortSignal)
     }
     root = environment.path;
     hostId = environment.hostId;
-    if (tracker !== "bb-tasks" && environment.isWorktree) {
+    if (tracker === "bb-tasks") return tracker;
+    if (typeof environment.isWorktree !== "boolean") {
+      checkoutRoot = null;
+    } else if (environment.isWorktree) {
       const project = await sdk.projects.get({ projectId, signal });
       if (project.id !== projectId) throw new Error("Invalid project");
       checkoutRoot = project.sources.find(source => source.hostId === environment.hostId)?.path;
@@ -116,6 +120,9 @@ export async function discoverTasks(sdk: Sdk, host: ExperimentalHostClient<typeo
         auto: scope.tracker === "auto", checkOnly: expected !== undefined,
       }, { hostId, signal, timeoutMs: 15_000 });
       if ("error" in response) return { message: failures[response.error], retry: true };
+      if (checkoutRoot === null && response.tracker !== "taskmd") {
+        return { message: failures.worktree, retry: true };
+      }
       if (response.tracker === "taskmd") {
         const digest = createHash("sha256").update(JSON.stringify([hostId, response.root])).digest("hex");
         const trackerProjectId = `taskmd:${digest}`;

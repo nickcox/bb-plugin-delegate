@@ -10,6 +10,7 @@ export const taskmdRow = z.object({
 });
 export const taskLimit = 2000;
 export const failures = {
+  worktree: "Could not verify whether this workspace is a worktree. Check isWorktree in bb environment show before choosing a tracker.",
   workspace: "Could not check the workspace or .taskmd.yaml on this machine. Check the folder and permissions.",
   missing: "Install a native taskmd executable in a supported location on this Mac or Linux machine, or enter an ID manually.",
   failed: "Could not list tasks. Check taskmd list and the project configuration on this machine.",
@@ -29,7 +30,7 @@ export type TaskmdResult = z.infer<typeof result>;
 // Private server-to-host contract. Only the server resolves the workspace path.
 export const hostContract = defineRpcContract({
   taskmd: {
-    input: z.strictObject({ root: z.string().min(1), checkoutRoot: z.string().optional(),
+    input: z.strictObject({ root: z.string().min(1), checkoutRoot: z.string().nullable().optional(),
       auto: z.boolean(), checkOnly: z.boolean() }),
     output: result,
   },
