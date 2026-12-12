@@ -17,8 +17,8 @@ Use `profiles.<role>` (`implement`, `investigate`, `review`) for the effective p
 
 Before spawning, check the effective `issue` and verify the exact model on the intended machine (`environment.hostId` for an existing environment): `bb provider models <provider> --machine <machine-id> --project <projectId> --selected-model <model> --json`. Use the settings output's `projectId` here and in both spawn commands.
 
-- If `reasoningDiscovery` is still `unknown` after `--selected-model`, stop and ask. An empty list alone does not establish that there are no choices.
-- With selectable `supportedReasoningEfforts`, require a matching `reasoningEffort`. With `reasoningDiscovery=known` and no choices, omit `--reasoning-level` and its value. The effective profile normalises an implicit inherited default to empty, even if ACP reports a level. Never pass a blank level or silently discard an unsupported explicit level.
+- If `reasoningDiscovery` is missing or still `unknown` after `--selected-model`, stop and ask. An empty list alone does not establish that there are no choices. A null `issue` is not proof of discovery.
+- With selectable `supportedReasoningEfforts`, require a matching `reasoningEffort`. With `reasoningDiscovery=known` and no choices, omit `--reasoning-level` and its value from both spawn examples below. The effective profile clears an inherited default in this case, even if ACP reports a level. For a one-run model without choices, forward the picker's `reasoning=same` (or `investigateReasoning=same` or `reviewReasoning=same`) along with the changed model settings. Never pass a blank level or silently discard an unsupported explicit level.
 - If an issue remains, the profile cannot be verified or the project or machine is unclear, explain why and ask what to use. Never guess or substitute a model or level.
 
 | Setting | Meaning |

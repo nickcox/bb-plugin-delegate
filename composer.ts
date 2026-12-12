@@ -3,6 +3,7 @@ import {
   PROFILE_KEYS,
   buildDelegateArguments,
   buildDelegateMessage,
+  checkDelegateRequest,
   type DelegateRequest,
   type DelegateSettings,
   type Overrides,
@@ -34,6 +35,10 @@ type Composer = Pick<PluginComposerApi,
   "isEmpty" | "isSubmittingBlocked" | "submittingBlockedReason"
 >;
 type Draft = Pick<Composer["draft"], "text" | "mentions">;
+
+export function defaultSource(composer: Pick<Composer, "scope" | "isEmpty">) {
+  return composer.scope.kind === "thread" && composer.isEmpty ? "conversation" : "composer";
+}
 
 // A failed submission can restore a fresh snapshot of the same draft.
 function sameEntries(current: readonly object[], attempted: readonly object[]) {
@@ -70,6 +75,8 @@ export async function sendDelegate(composer: Composer, request: Omit<DelegateReq
   if (composer.isSubmittingBlocked && !waitForRender) throw blocked(composer);
   const projectId = composer.scope.kind === "new-thread" ? composer.scope.projectId : undefined;
   const draft = composer.draft;
+  const problem = checkDelegateRequest({ ...request, draft: draft.text });
+  if (problem) throw new Error(problem);
   const command = "/delegate";
   const { text, draftOffset } = buildDelegateMessage(command, { ...request, draft: draft.text });
   const replacement: Draft = {

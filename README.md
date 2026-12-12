@@ -20,9 +20,11 @@ A bb plugin for supervised delegation. A supervisor thread hands a coding task t
   - a "Delegate…" row in the `+` menu, which opens the same dialog (the button is hidden when the composer uses its compact layout)
   - a "Send as delegated task" row in the send button's menu, which sends straight away with the saved settings
 
-  The dialog can take the task from the draft, agreed next steps in an existing conversation, a Markdown file or a tracker ID or selector. With another source, the draft becomes extra instructions. The send menu uses the draft or, if empty in an existing thread, the agreed next steps.
+  The dialog can take the task from the draft, agreed next steps in an existing conversation, a Markdown file or a tracker ID or selector. With another source, the draft becomes extra instructions. The send menu uses draft text or, in an existing thread with a completely empty draft, the agreed next steps. Attachments count as draft content, so an attachment-only draft needs task text even in an existing thread. A new thread always needs task text for the send menu. Use the dialog to delegate a file or tracker task without draft text.
+
+  Wait for attachments to finish uploading before sending. The public composer API reports a block message, not an upload count or a reason code. Delegate waits briefly only for bb's two recognised empty-editor messages. For other blocks, including uploads, retry when ready. If bb does not report a block, Delegate cannot detect an upload independently.
 - **Settings for all projects** on the Delegate settings page. The page and the thread and project dialog use the same form: **Delegation**, **Models**, **Review and results**, and **Planning and tasks**. At the end, **More settings** holds the fix pass limit, the limit on child threads running at once, tracker updates and the custom tracker guide. It starts closed unless one of its visible settings can be reset. The form hides the reviewer model when independent review is set to **Never**, tracker updates when there is no tracker, and the guide unless a custom tracker is selected. Reset on the settings page restores the plugin's default. Below the form, **Projects with their own values** lists project overrides and lets you remove them.
-- **Profile warnings** in the forms and CLI. **Use supervisor's model** clears the profile so it uses the settings of whichever thread runs `/delegate` as supervisor. Otherwise, choose a provider, model and available reasoning level. The supervisor applies one-run overrides before checking the resulting profile on the target machine. It asks if reasoning discovery remains inconclusive after checking the selected model. It omits the reasoning flag only when the model is known to have no selectable levels.
+- **Profile warnings** in the forms and CLI. **Use supervisor's model** clears the profile so it uses the settings of whichever thread runs `/delegate` as supervisor. Otherwise, choose a provider, model and a reasoning level if offered. The picker clears a previous level only when the target catalogue confirms there are no choices. An unknown or failed lookup does not permit a blank level. The supervisor applies one-run overrides before checking the resulting profile on the target machine. It asks if reasoning discovery remains inconclusive after checking the selected model. It omits the reasoning flag only when the model is known to have no selectable levels.
 
 Independent review uses a separate thread with the review profile, which can use the same model. For implementations, the supervisor records the reviewed commit and intended destination in `task.md` and rechecks both before a fast-forward or PR. With `land=none`, it leaves the branch for you.
 
@@ -39,7 +41,7 @@ bb delegate unset <key> --level thread|project|global [--thread <id>] [--project
 
 Run from a thread, the commands use that thread and its project. `--project` on its own means the project rather than the calling thread. Keys are listed under Saved settings above; `passes` takes 1–20.
 
-Repeat `--override` once per run-only profile key, including investigator and reviewer keys such as `reviewModel`. Only profile keys are accepted. `same` clears one key; clearing all three restores the supervisor's profile. A partial override of an inherited profile keeps the thread's remaining defaults. Explicit saved profiles do not inherit missing fields.
+Repeat `--override` once per run-only profile key, including investigator and reviewer keys such as `reviewModel`. Only profile keys are accepted. `same` clears one key; clearing all three restores the supervisor's profile. A partial override of an inherited profile keeps the thread's remaining defaults. Explicit saved profiles do not inherit missing fields. For a one-run model known to have no selectable levels, include `--override reasoning=same` with the provider and model to clear any previous level. Use `investigateReasoning` or `reviewReasoning` for the other roles.
 
 `profiles.<role>` reports the effective provider, model, reasoning, `sameAsThread` and `issue` (`null` if there is no warning). An implicit inherited reasoning level is empty for a model known to have no selectable levels. `values`, `levels` and `profileIssues` still describe saved settings. Overrides do not change them.
 
@@ -116,9 +118,9 @@ bb plugin install .        # first time
 bb plugin reload delegate  # after changes
 ```
 
-`settings.ts` holds the rules shared by the server, the UI and the tests. `server.ts` stores the values and registers the RPC methods and the CLI. `app.tsx` is the UI.
+`settings.ts` holds the rules shared by the server, the UI and the tests. `server.ts` stores the values and registers the RPC methods and the CLI. `app.tsx` registers the UI. The settings and run forms share `fields.tsx` and `use-delegate-settings.ts`. See the [offline regression checklist](REGRESSION.md).
 
-The context card row, app overlays and provider picker use bb SDK APIs marked experimental, so a bb update may need small changes here. Run `bb plugin types` after upgrading bb to update the SDK declarations.
+The context card row, app overlays and provider picker use bb SDK APIs marked experimental, so a bb update may need small changes here. Run `bb plugin types --check` to compare the pin with the local bb SDK. It reports a mismatch without changing files. Check the pinned SDK declarations and build before deciding whether to update the pin. `bb plugin types` without `--check` changes the pin.
 
 ## Limits
 

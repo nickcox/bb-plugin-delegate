@@ -1,15 +1,16 @@
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import { useComposer, useComposers, type PluginComposerApi } from "@get-bb/plugin-sdk/app";
 import {
   KIND_VALUES,
   TASK_SOURCES,
   checkDelegateRequest,
+  pickerTarget,
   type ProfileRole,
   type TaskKind,
   type TaskSource,
   type Overrides,
 } from "./settings.ts";
-import { runArguments, runFields, sendDelegate } from "./composer.ts";
+import { defaultSource, runArguments, runFields, sendDelegate } from "./composer.ts";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -127,7 +128,12 @@ function DelegateForm({ composer, onClose }: {
   composer: PluginComposerApi;
   onClose: () => void;
 }) {
-  const { settings, error, refetch } = useDelegateSettings(targetForComposer(composer));
+  const target = targetForComposer(composer);
+  const { settings, error, refetch } = useDelegateSettings(target);
+  const [editing, setEditing] = useState<ProfileRole[]>([]);
+  const onEditing = useCallback((role: ProfileRole, active: boolean) => {
+    setEditing((roles) => active ? [...roles, role] : roles.filter((item) => item !== role));
+  }, []);
   const isNewThread = composer.scope.kind === "new-thread";
   // A new thread has no conversation to take the task from.
   const sources = TASK_SOURCES.filter(
@@ -135,14 +141,12 @@ function DelegateForm({ composer, onClose }: {
   );
   const [run, setRun] = useState<Overrides>({});
   const [kind, setKind] = useState<TaskKind>("auto");
-  const [source, setSource] = useState<TaskSource>(
-    composer.isEmpty && !isNewThread ? "conversation" : "composer",
-  );
+  const [source, setSource] = useState<TaskSource>(defaultSource(composer));
   const [reference, setReference] = useState("");
   const [instructions, setInstructions] = useState("");
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
-  if (settings === null) {
+  if (settings === null || target === null) {
     return <LoadStatus error={error} retry={refetch} />;
   }
   const problem = checkDelegateRequest({
@@ -226,6 +230,8 @@ function DelegateForm({ composer, onClose }: {
       />
       <div className="mt-2">
         <SettingsFields
+          target={pickerTarget(settings)}
+          onEditing={onEditing}
           values={{ ...settings.values, ...run }}
           issues={{
             implement: savedIssue("implement"),
@@ -259,7 +265,7 @@ function DelegateForm({ composer, onClose }: {
         </Button>
         <Button
           size="sm"
-          disabled={sending || problem !== null || composer.isRunning}
+          disabled={sending || editing.length > 0 || problem !== null || composer.isRunning}
           onClick={() => void send()}
         >
           <Icon name={ICON} className="size-4" />

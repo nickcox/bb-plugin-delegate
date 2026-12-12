@@ -7,6 +7,8 @@ import {
   makeThreadResponse,
 } from "@get-bb/plugin-sdk/testing";
 import plugin, { type SettingsView } from "../server.ts";
+import { runArguments } from "../composer.ts";
+import { PROFILE_KEYS, pickerTarget } from "../settings.ts";
 
 type Models = Awaited<ReturnType<BbPluginApi["sdk"]["providers"]["models"]>>;
 const providerIds = ["claude-code", "codex", "pi", "unavailable", "offline"];
@@ -525,6 +527,111 @@ test("only a known empty reasoning list permits an omitted level and rejects an 
   }
 });
 
+test("picker routes discovery and validation to the same thread environment and rejects stale targets", async (t) => {
+  const harness = await setUp();
+  t.after(() => harness.lifecycle.dispose());
+  const thread = { threadId: "thr_1" };
+  const target = pickerTarget(await settingsFor(harness, thread));
+  assert.deepEqual(target.routing, { kind: "environment", environmentId: "env_a" });
+  const selection = { provider: "pi", model: modelIds.pi, reasoning: "high" };
+  const check = () => harness.behavior.callRpc("profile_pick", { ...target.input, ...selection });
+  const scopes: string[] = [];
+  harness.inspection.sdk.stub("providers.models", async (args: { providerId: string; environmentId: string }) => {
+    scopes.push(args.environmentId);
+    return providerModels(args);
+  });
+  await check();
+  assert.deepEqual(scopes, ["env_a"]);
+  harness.inspection.sdk.stub("threads.get", async () => makeThreadResponse({
+    id: thread.threadId, projectId: "proj_a", environmentId: "env_b", providerId: "claude-code",
+  }));
+  await assert.rejects(check(), /environment changed/);
+  const refreshed = pickerTarget(await settingsFor(harness, thread));
+  assert.deepEqual(refreshed.routing, { kind: "environment", environmentId: "env_b" });
+});
+
+test("picker keeps default discovery for global, project and environmentless thread settings", async (t) => {
+  const harness = await setUp();
+  t.after(() => harness.lifecycle.dispose());
+  harness.inspection.sdk.stub("threads.get", async () => makeThreadResponse({
+    id: "thr_1", projectId: "proj_a", environmentId: null, providerId: "claude-code",
+  }));
+  for (const target of [{}, { projectId: "proj_a" }, { threadId: "thr_1" }]) {
+    const settings = await settingsFor(harness, target);
+    assert.equal(settings.environmentId, null);
+    const picker = pickerTarget(settings);
+    assert.equal(picker.routing, undefined);
+    assert.deepEqual(picker.input, "threadId" in target ? { ...target, expectedEnvironmentId: null } : target);
+  }
+});
+
+test("picker clears stale reasoning and one-run arguments survive CLI resolution for all roles", async (t) => {
+  const harness = await setUp();
+  t.after(() => harness.lifecycle.dispose());
+  const target = { threadId: "thr_1" };
+  const selection = { provider: "pi", model: modelIds.pi, reasoning: "high" };
+  harness.inspection.sdk.stub("providers.models", async (args: {
+    providerId: string; environmentId?: string;
+  }) => ({
+    ...providerModels(args),
+    models: [{
+      model: modelIds[args.providerId], supportedReasoningEfforts: [],
+      reasoningDiscovery: args.environmentId === "env_a" ? "known" : "unknown",
+    }],
+  }));
+  const pick = await harness.behavior.callRpc("profile_pick", { ...target, ...selection }) as SettingsView["profiles"]["implement"];
+  assert.deepEqual(pick, { ...selection, sameAsThread: false, reasoning: "", issue: null });
+  const saved = await harness.behavior.callRpc("settings_update", {
+    ...target, level: "project", set: { reviewProvider: "pi", reviewModel: "obsolete", reviewReasoning: "high" },
+  }) as SettingsView;
+  assert.ok(saved.profiles.review.issue);
+  for (const role of ["implement", "investigate", "review"] as const) {
+    const keys = PROFILE_KEYS[role];
+    const text = runArguments(saved.values, {
+      [keys.provider]: pick.provider, [keys.model]: pick.model, [keys.reasoning]: pick.reasoning,
+    }, "auto");
+    const pairs = text.split(" ");
+    assert.ok(pairs.includes(`${keys.reasoning}=same`));
+    const result = await harness.behavior.runCli([
+      "settings", "--json", ...pairs.flatMap((pair) => ["--override", pair]),
+    ], target);
+    assert.equal(result.exitCode, 0, result.stderr);
+    const view = JSON.parse(result.stdout ?? "") as SettingsView;
+    assert.deepEqual(view.profiles[role], pick);
+    assert.deepEqual(view.values, saved.values);
+  }
+  assert.deepEqual((await settingsFor(harness, target)).levels, saved.levels);
+});
+
+test("picker permits blank reasoning only for known empty choices", async (t) => {
+  const harness = await setUp();
+  t.after(() => harness.lifecycle.dispose());
+  const pick = async (reasoning: string) => await harness.behavior.callRpc("profile_pick", {
+    projectId: "proj_a", provider: "pi", model: modelIds.pi, reasoning,
+  }) as SettingsView["profiles"]["implement"];
+  let discovery = "unknown";
+  const choices: { reasoningEffort: string }[] = [];
+  harness.inspection.sdk.stub("providers.models", async ({ projectId }: { projectId?: string }) => {
+    if (discovery === "failed") throw new Error("offline");
+    return {
+      ...providerModels({ providerId: "pi" }),
+      models: projectId === "proj_a" ? [{
+        model: modelIds.pi, reasoningDiscovery: discovery, supportedReasoningEfforts: choices,
+      }] : [],
+    };
+  });
+  assert.ok((await pick("")).issue);
+  assert.equal((await pick("high")).reasoning, "high");
+  discovery = "failed";
+  assert.ok((await pick("")).issue);
+  discovery = "known";
+  assert.equal((await pick("")).issue, null);
+  choices.push({ reasoningEffort: "medium" });
+  assert.ok((await pick("")).issue);
+  assert.ok((await pick("high")).issue);
+  assert.equal((await pick("medium")).issue, null);
+});
+
 test("run-only CLI overrides check effective profiles without changing saved settings", async (t) => {
   const harness = await setUp();
   t.after(() => harness.lifecycle.dispose());
@@ -643,6 +750,7 @@ test("startup restores policy without fetching models until settings are read", 
   t.after(() => harness.lifecycle.dispose());
   const configured = await harness.behavior.resolveAgentConfiguration(context({}));
   assert.match(configured?.instructions ?? "", /strict/);
+  assert.match(configured?.instructions ?? "", /explicit user request .*overrides this policy/i);
   assert.equal(harness.inspection.sdk.callsTo("providers.models").length, 0);
   const view = await settingsFor(harness, { projectId: "proj_a" });
   assert.equal(view.values.passes, 3);

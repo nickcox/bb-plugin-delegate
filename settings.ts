@@ -121,6 +121,18 @@ export function isSameAsThread(values: DelegateSettings, role: ProfileRole): boo
 
 export type Profile = { provider: string; model: string; reasoning: string };
 
+/** Use the same workspace for the host picker and the server's profile check. */
+export function pickerTarget({ threadId, projectId, environmentId }: {
+  threadId: string | null;
+  projectId: string | null;
+  environmentId: string | null;
+}) {
+  return {
+    input: threadId ? { threadId, expectedEnvironmentId: environmentId } : projectId ? { projectId } : {},
+    routing: threadId && environmentId ? { kind: "environment" as const, environmentId } : undefined,
+  };
+}
+
 export function isProfileKey(key: SettingKey): boolean {
   return Object.values(PROFILE_KEYS).some((keys) =>
     Object.values(keys).some((candidate) => candidate === key),
@@ -302,7 +314,8 @@ export function describeSettings(values: DelegateSettings): string {
 const DELEGATION_COMMON = [
   "Delegate the work with the `delegate` skill's procedure, choosing `kind=implement` for changes to the project and `kind=investigate` for investigation, diagnosis, reproduction or audits that need more than a quick look.",
   "When you delegate, say in one or two lines what you are delegating and why, then go ahead without waiting for a reply.",
-  "Do the work yourself when the user asks you to, and for conversation, planning discussion and questions you can answer from what you already know.",
+  "An explicit user request to do the work yourself overrides this policy for that task, even under strict.",
+  "Handle conversation, planning and questions you can answer from existing knowledge without delegating.",
 ];
 
 /**
@@ -322,7 +335,8 @@ export function delegationInstructions(
 
 /**
  * The text after `/delegate` for a run: only the values that differ from the
- * resolved settings, as `key=value`, followed by the task text if any.
+ * resolved settings, plus any explicit clearing of inherited reasoning,
+ * as `key=value`, followed by the task text if any.
  */
 export function buildDelegateArguments(
   resolved: DelegateSettings,
@@ -330,9 +344,17 @@ export function buildDelegateArguments(
   task: string,
 ): string {
   const parts: string[] = [];
+  // An empty saved profile inherits the supervisor's reasoning. An explicit
+  // model without a selector must clear that default even though both stored
+  // and selected reasoning strings are empty.
+  const clearsInherited = (key: SettingKey) => Object.values(PROFILE_KEYS).some(
+    ({ provider, model, reasoning }) => key === reasoning &&
+      !resolved[provider] && !resolved[model] && !resolved[reasoning] &&
+      (run[provider] || run[model]) && run[reasoning] === "",
+  );
   for (const key of SETTING_KEYS) {
     const value = run[key];
-    if (value !== undefined && value !== resolved[key]) {
+    if (value !== undefined && (value !== resolved[key] || clearsInherited(key))) {
       const text = key === "trackerGuide" && typeof value === "string"
         ? quoteValue(value)
         : value === "" ? SAME_AS_THREAD : value;

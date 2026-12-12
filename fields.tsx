@@ -1,11 +1,12 @@
-import { Fragment, useState } from "react";
+import { Fragment, useLayoutEffect, useRef, useState } from "react";
 import type { KeyboardEvent, ReactNode } from "react";
 import {
   experimental_ProviderModelPicker as ProviderModelPicker,
+  useRpc,
   type ExperimentalProviderModelPickerValue,
   type PluginComposerApi,
 } from "@get-bb/plugin-sdk/app";
-import type { SettingsView } from "./server.ts";
+import type { SettingsView, rpcContract } from "./server.ts";
 import {
   LAND_VALUES,
   MAX_PARALLEL,
@@ -19,6 +20,7 @@ import {
   TRACKER_VALUES,
   TRACKER_UPDATES_VALUES,
   isSameAsThread,
+  type pickerTarget,
   type DelegateSettings,
   type ProfileRole,
   type Level,
@@ -208,7 +210,11 @@ function TrackerGuideInput({
 }
 
 /** Provider, model and reasoning for one role, edited with bb's picker. */
+type Editing = (role: ProfileRole, editing: boolean) => void;
+
 function ProfilePicker({
+  target,
+  onEditing,
   role,
   values,
   onChange,
@@ -216,6 +222,8 @@ function ProfilePicker({
   issue,
 }: {
   role: ProfileRole;
+  target: ReturnType<typeof pickerTarget>;
+  onEditing?: Editing;
   values: DelegateSettings;
   onChange: (set: Overrides) => void;
   composerSelection?: PluginComposerApi["selection"];
@@ -223,6 +231,19 @@ function ProfilePicker({
 }) {
   const [draft, setDraft] =
     useState<ExperimentalProviderModelPickerValue | null>(null);
+  const rpc = useRpc<typeof rpcContract>();
+  const [checking, setChecking] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const request = useRef(0);
+  // Changing target or resetting a profile remounts this picker. Ignore any
+  // response for the old selection before it can update the new form.
+  useLayoutEffect(() => () => { request.current++; }, []);
+  const editing = draft !== null || checking;
+  useLayoutEffect(() => {
+    if (!editing || !onEditing) return;
+    onEditing(role, true);
+    return () => onEditing(role, false);
+  }, [editing, role, onEditing]);
   const keys = PROFILE_KEYS[role];
   const set = (provider: string, model: string, reasoning: string) => {
     if (
@@ -235,6 +256,30 @@ function ProfilePicker({
       [keys.model]: model,
       [keys.reasoning]: reasoning,
     } as Overrides);
+  };
+
+  const choose = async (next: ExperimentalProviderModelPickerValue) => {
+    const id = ++request.current;
+    setDraft(next);
+    setError(null);
+    if (!next.providerId || !next.model) return;
+    setChecking(true);
+    try {
+      const profile = await rpc.call("profile_pick", {
+        ...target.input, provider: next.providerId, model: next.model, reasoning: next.reasoningLevel,
+      });
+      if (id !== request.current) return;
+      if (profile.issue) {
+        setError(profile.issue);
+        return;
+      }
+      set(profile.provider, profile.model, profile.reasoning);
+      setDraft(null);
+    } catch (cause) {
+      if (id === request.current) setError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      if (id === request.current) setChecking(false);
+    }
   };
 
   const useSupervisorModel = (
@@ -267,11 +312,11 @@ function ProfilePicker({
               // Keep bb's defaults local until the user confirms the model.
               setDraft({ providerId: "", model: "", reasoningLevel: "" });
             } else if (composerSelection !== null) {
-              set(
-                composerSelection.providerId ?? "",
-                composerSelection.model ?? "",
-                composerSelection.reasoningLevel ?? "",
-              );
+              void choose({
+                providerId: composerSelection.providerId ?? "",
+                model: composerSelection.model ?? "",
+                reasoningLevel: composerSelection.reasoningLevel ?? "",
+              });
             }
           }}
         >
@@ -285,6 +330,7 @@ function ProfilePicker({
   return (
     <>
       <ProviderModelPicker
+        routing={target.routing}
         align="end"
         className="min-w-0 overflow-hidden"
         value={
@@ -294,24 +340,30 @@ function ProfilePicker({
             reasoningLevel: values[keys.reasoning],
           }
         }
-        onChange={
-          draft === null
-            ? (next) => set(next.providerId, next.model, next.reasoningLevel)
-            : setDraft
-        }
+        disabled={checking}
+        onChange={(next) => {
+          if (draft === null) void choose(next);
+          else {
+            setError(null);
+            setDraft(next);
+          }
+        }}
       />
       {draft === null ? useSupervisorModel : (
         <>
-          <Button variant="ghost" size="sm" onClick={() => setDraft(null)}>
+          {error && <span role="alert" className="text-xs text-destructive">{error}</span>}
+          <Button variant="ghost" size="sm" onClick={() => {
+            request.current++;
+            setChecking(false);
+            setError(null);
+            setDraft(null);
+          }}>
             Cancel
           </Button>
           <Button
             size="sm"
-            disabled={draft.providerId === "" || draft.model === "" || draft.reasoningLevel === ""}
-            onClick={() => {
-              set(draft.providerId, draft.model, draft.reasoningLevel);
-              setDraft(null);
-            }}
+            disabled={checking || !draft.providerId || !draft.model}
+            onClick={() => void choose(draft)}
           >
             Save
           </Button>
@@ -360,6 +412,8 @@ const FIELD_DESCRIPTIONS: Record<SettingsField, string> = {
  * `extra` adds a control after each field.
  */
 export function SettingsFields({
+  target,
+  onEditing,
   values,
   onChange,
   runFields,
@@ -370,6 +424,8 @@ export function SettingsFields({
 }: {
   values: DelegateSettings;
   onChange: (set: Overrides) => void;
+  target: ReturnType<typeof pickerTarget>;
+  onEditing?: Editing;
   runFields?: readonly SettingsField[];
   extra?: (keys: SettingKey[]) => ReactNode;
   issues: SettingsView["profileIssues"][Level];
@@ -395,6 +451,9 @@ export function SettingsFields({
     <div>
       <Field label={PROFILE_LABELS[role]} description={description(role === "review" ? "reviewer" : role)}>
         <ProfilePicker
+          key={JSON.stringify([target, role, ...profileKeys(role).map((key) => values[key])])}
+          target={target}
+          onEditing={onEditing}
           role={role}
           values={values}
           onChange={onChange}

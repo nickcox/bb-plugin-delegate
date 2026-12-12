@@ -1,0 +1,23 @@
+# Delegate regression checks
+
+Use a clean worktree with locked dependencies. Do not install or reload the plugin. Use fake host responses and draft records only. Do not send messages, start threads, land work or write to a tracker.
+
+## Offline checks
+
+1. Run `npm test`, `npm run typecheck`, `bb plugin build` and `git diff --check`. Record `bb --version` and `npm ls @get-bb/plugin-sdk`. Run `bb plugin types --check` to report any SDK pin mismatch. It exits non-zero on a mismatch and does not change the pin. A successful build does not verify other bb versions or the rendered UI.
+2. Run `node --test test/server.test.ts` for fake-host CLI and RPC checks. The test `picker clears stale reasoning and one-run arguments survive CLI resolution for all roles` overrides an invalid saved reviewer for one run and checks the saved settings are unchanged. `picker permits blank reasoning only for known empty choices` covers unknown discovery. Compare the README CLI examples with the registered options.
+3. Compare the skill examples with `bb provider models --help` and `bb thread spawn --help`. Check the selected model, machine, project, parent and environment flags. Omit the reasoning flag only for confirmed empty choices.
+
+## Walk through the skills using sample records
+
+- **Uncommitted investigation:** give the supervisor a dirty checkout and ask about the local change. Expect a read-only investigation in the current environment, no new worktree, commit or landing. An implementation needing those edits must wait for a decision.
+- **Independent implementations:** give two unrelated tasks the same base SHA. With `parallel=1`, allow only one active child, including reviewers. With `parallel=2`, expect separate worktrees from that SHA and separate reviewed commits. Check the intended destination again before each proposed landing.
+- **Repeated rejection:** set `review=independent`, `passes=3`. Reject the same finding after two fix passes. Expect review of each new SHA, then a stop and a recorded question, not a third pass. Repeat with `passes=1` and a different outstanding finding to check the limit.
+- **Interrupted work:** leave an accepted commit off the destination branch, an archived child and an unanswered question in earlier records. `/catch-up` should reconcile the records, report the work as unlanded, ask one question and make no changes.
+- **Read only:** set `trackerUpdates=off` and provide a dispatch request asking for updates. Allow reads only, including for children and reviewers. Expect no claims, links, comments or status changes.
+
+## Desktop and compact layout (mock host only)
+
+- Check the desktop button, compact `+` menu and both send menus. Compare thread and new-thread sources. Check card load failure and retry, settings reset, overlapping saves, profile Save and Cancel, and hidden reviewer fields. Change project during a pending read and confirm the old response is ignored.
+- Change from a model with levels to one without. Check the cleared selection and one-run arguments. Try unknown discovery and a blank level. Do not allow submission with a pending or invalid edit.
+- Stub submission. Check a draft with mentions and attachments, an empty thread with agreed steps, and file and tracker references. Block uploads and duplicate submissions. Reject submission, check the draft is intact, then retry and expect exactly one `/delegate`. Edit the draft or change project while waiting and check nothing is sent. `node --test test/composer.test.ts` checks the underlying send and settings helpers, not the rendered controls.

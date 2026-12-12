@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { PluginComposerApi } from "@get-bb/plugin-sdk/app";
-import { runArguments, runFields, sendDelegate } from "../composer.ts";
+import { defaultSource, runArguments, runFields, sendDelegate } from "../composer.ts";
 import { latestResult } from "../latest-result.ts";
 import { DEFAULT_SETTINGS } from "../settings.ts";
 
@@ -36,6 +36,22 @@ function fakeComposer(draft = original) {
     },
   };
 }
+
+test("both composer paths default to conversation only in an empty existing thread", async () => {
+  const scope = { kind: "thread", threadId: "thr_1", projectId: "p", environmentId: "env_1" } as const;
+  assert.equal(defaultSource({ scope, isEmpty: true }), "conversation");
+  assert.equal(defaultSource({ scope, isEmpty: false }), "composer");
+  for (const draft of [empty, { ...original, text: "", mentions: [] }]) {
+    const composer = fakeComposer(draft);
+    // A ready attachment can enable bb's send button without a task.
+    if (draft.attachments.length) composer.isSubmittingBlocked = false;
+    const source = defaultSource(composer);
+    assert.equal(source, "composer");
+    await assert.rejects(sendDelegate(composer, { ...request, source }), /Type the task/);
+    assert.equal(composer.draft, draft);
+    assert.equal(composer.sent.length, 0);
+  }
+});
 
 test("a failed send restores the draft and retry sends one command with the original pills", async () => {
   const composer = fakeComposer();

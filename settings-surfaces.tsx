@@ -10,6 +10,7 @@ import {
   DEFAULT_SETTINGS,
   LEVEL_LABELS,
   describeSettings,
+  pickerTarget,
   type DelegateSettings,
   type Level,
   type Overrides,
@@ -55,6 +56,7 @@ function LevelSettings({
   return (
     <SettingsFields
       key={level}
+      target={pickerTarget(settings)}
       values={{ ...below, ...own }}
       issues={settings.profileIssues[level]}
       hasOverride={hasOverride}

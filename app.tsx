@@ -12,7 +12,7 @@ import {
   definePluginApp,
   experimental_THREAD_INFO_ROW_GROUPS as ROW_GROUPS,
 } from "@get-bb/plugin-sdk/app";
-import { sendDelegate } from "./composer.ts";
+import { defaultSource, sendDelegate } from "./composer.ts";
 import { ICON } from "./fields.tsx";
 import {
   DelegateCardRow,
@@ -61,14 +61,16 @@ export default definePluginApp((app) => {
         id: "delegate",
         label: "Send as delegated task",
         icon: ICON,
-        disabled: (composer) => composer.isRunning || composer.isSubmitting || targetForComposer(composer) === null,
+        disabled: (composer) => composer.isRunning || composer.isSubmitting ||
+          targetForComposer(composer) === null ||
+          (defaultSource(composer) === "composer" && !composer.text.trim()),
         // The skill reads the saved settings itself, so the message carries
         // only the task.
         run: ({ composer }) =>
           sendDelegate(composer, {
             settingsText: "",
             kind: "auto",
-            source: composer.isEmpty ? "conversation" : "composer",
+            source: defaultSource(composer),
             reference: "",
             instructions: "",
           }),

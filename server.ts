@@ -20,7 +20,6 @@ import {
   type ProfileRole,
   LEVEL_LABELS,
   SETTING_KEYS,
-  SPLIT_VALUES,
   applyOverrides,
   isProfileKey,
   isSettingKey,
@@ -59,6 +58,7 @@ const profileIssuesSchema = z.object({
 const settingsViewSchema = z.object({
   projectId: z.string().nullable(),
   threadId: z.string().nullable(),
+  environmentId: z.string().nullable(),
   values: settingsSchema,
   sources: z.record(settingKeySchema, levelSchema),
   levels: z.object({
@@ -83,6 +83,13 @@ export type SettingsView = z.infer<typeof settingsViewSchema>;
 
 export const rpcContract = defineRpcContract({
   settings_get: { input: targetSchema, output: settingsViewSchema },
+  profile_pick: {
+    input: targetSchema.extend({
+      expectedEnvironmentId: z.string().nullable().optional(),
+      provider: z.string().min(1), model: z.string().min(1), reasoning: z.string(),
+    }),
+    output: profileViewSchema,
+  },
   settings_update: {
     input: targetSchema.extend({
       level: levelSchema,
@@ -203,7 +210,8 @@ export default async function plugin(bb: BbPluginApi) {
       : "Choose a provider, model and reasoning level, or use the thread's own profile.";
     if (!provider || !model) return result(incomplete);
     const catalogue = await refreshModels(provider, scope);
-    if (catalogue === null) return result(reasoning ? null : incomplete);
+    const unverified = `${incomplete} Could not confirm that this model has no selectable reasoning levels.`;
+    if (catalogue === null) return result(reasoning ? null : unverified);
     if (catalogue === "unknown") {
       return result(`Unknown provider "${provider}". Choose a provider from the picker.`);
     }
@@ -216,7 +224,7 @@ export default async function plugin(bb: BbPluginApi) {
       if (inheritedReasoning) return { ...profile, reasoning: "", issue: null };
       return result(reasoning ? `"${model}" has no selectable reasoning levels. Clear the reasoning level.` : null);
     }
-    if (!reasoning) return result(incomplete);
+    if (!reasoning) return result(match.reasoningDiscovery === "known" && choices?.length ? incomplete : unverified);
     if (match.reasoningDiscovery !== "unknown" && choices?.length &&
         !choices.some((choice) => choice.reasoningEffort === reasoning)) {
       return result(`Reasoning level "${reasoning}" isn't offered by "${provider}" for "${model}".`);
@@ -240,7 +248,8 @@ export default async function plugin(bb: BbPluginApi) {
     const scope: Scope = thread?.environmentId
       ? { environmentId: thread.environmentId }
       : projectId ? { projectId } : {};
-    return { threadId, thread, projectId, scope };
+    const environmentId = "environmentId" in scope ? scope.environmentId : null;
+    return { threadId, thread, projectId, scope, environmentId };
   }
 
   async function view(
@@ -286,6 +295,7 @@ export default async function plugin(bb: BbPluginApi) {
     return {
       projectId,
       threadId,
+      environmentId: target.environmentId,
       ...resolved,
       levels,
       summary: summariseSettings(resolved.values),
@@ -356,6 +366,15 @@ export default async function plugin(bb: BbPluginApi) {
 
   bb.rpc.register(rpcContract, {
     settings_get: async (target) => view(await resolveTarget(target)),
+    profile_pick: async ({ provider, model, reasoning, expectedEnvironmentId, ...target }) => {
+      const { scope, environmentId } = await resolveTarget(target);
+      if (expectedEnvironmentId !== undefined && expectedEnvironmentId !== environmentId) {
+        throw new Error("The thread environment changed. Reopen the picker and try again.");
+      }
+      // The host picker can carry the last level across a model change. Treat
+      // it as a default here only, never when validating explicit CLI values.
+      return checkProfile({ provider, model, reasoning, sameAsThread: false, inheritedReasoning: true }, scope);
+    },
     settings_update: ({ level, set, unset, ...target }) =>
       update(target, level, { set, unset }),
     project_overrides_list: async () => {
