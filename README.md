@@ -1,6 +1,6 @@
 # Delegate
 
-Hand a coding task to a bb thread and come back to a reviewed branch or an answer. The thread you’re in becomes the supervisor. It briefs a child thread, checks the result itself and sends back anything that needs fixing. You can follow the work in one conversation without passing messages between agents.
+Use `/delegate` in a bb thread to get an investigation report or a reviewed change on a Git branch. Your thread becomes the supervisor. It briefs a child thread, checks the result itself and sends back anything that needs fixing. You don’t need a task tracker.
 
 ```mermaid
 flowchart TD
@@ -16,25 +16,29 @@ flowchart TD
 
 ## Install
 
-You’ll need bb 0.50 or later, a Git project and a configured agent provider. The [GitHub repository](https://github.com/nickcox/bb-plugin-delegate) is private. You need access to it and Git authentication for GitHub over HTTPS on the machine where you install Delegate.
+You’ll need bb 0.50 or later with the `bb` CLI, Git and access to GitHub and the npm registry. bb supplies npm for Git installs. Separate Node.js and npm installations are only for [development](CONTRIBUTING.md).
 
-Run this in a terminal and confirm the install when bb prompts you:
+Use this install command once the `v0.3.0` tag is published on GitHub. **Installs and updates run third-party code with full trust.** Check the repository, tag and commit before confirming.
 
 ```sh
-bb plugin install https://github.com/nickcox/bb-plugin-delegate.git
+bb plugin install 'git:https://github.com/nickcox/bb-plugin-delegate.git@^0.3.0'
+bb plugin source delegate
+bb plugin list
 ```
 
-Run `bb plugin list` to check that `delegate` is running. No initial configuration is needed. Automatic delegation is off by default. You can still use `/delegate`, `/catch-up` and the composer controls.
+`^0.3.0` tracks compatible `0.3.x` releases. To pin exactly `v0.3.0`, replace `@^0.3.0` with `@v0.3.0`. A bare URL tracks the default branch. Verify the source and commit with `source` and the running version with `list`.
 
 ## Try a task
 
-Open a thread in your project. Start with a question that leaves your project unchanged:
+Open a new top-level thread in a Git project with at least one commit. You need a working provider and bb Git worktree support on the target machine. Children use provider quota and normally inherit your thread’s permission mode.
+
+Start with a question about files. `kind=investigate` tells the agents not to change the project. It doesn’t enforce a read-only sandbox.
 
 ```text
-/delegate kind=investigate Which checks run in CI but not in the local test command? Show me where each is defined.
+/delegate kind=investigate Which checks run in CI but not in the local test command? Cite the files. Don’t run the checks or edit anything.
 ```
 
-The supervisor tells you what it plans to check and gets started without waiting for approval. An investigator gathers evidence. The supervisor checks the findings against the code or command output and reports what it could verify, what’s still unknown and where to find the full report.
+The supervisor states its plan, starts without waiting for approval and checks the investigator’s evidence. If bb can’t verify the model’s reasoning levels, [check the provider on the target machine](docs/guide.md#troubleshooting).
 
 For a change, describe the behaviour you want and how to check it:
 
@@ -42,51 +46,25 @@ For a change, describe the behaviour you want and how to check it:
 /delegate kind=implement Reject empty email addresses on the sign-up form. Add a test for whitespace-only input.
 ```
 
-The implementer commits on a separate worktree branch. The supervisor reads the diff, runs the checks and reports the branch, commits, results and any fixes. By default, it leaves the branch for you. It doesn’t merge, push or open a pull request.
-
-If you’ve already agreed on a plan in the thread, use it without copying it into a new prompt:
-
-```text
-/delegate task=conversation
-```
-
-To require a second review even for a small change, ask for a separate reviewer thread:
+The implementer commits on a worktree branch. The supervisor reviews the diff, runs checks and requests independent review for risky changes by default. To require a separate reviewer even for a small change:
 
 ```text
 /delegate review=independent Fix the off-by-one error on the last page of search results. Test an exact multiple of the page size.
 ```
 
-When you return, ask the supervisor what’s happened since your last message. It checks the records and asks about unresolved decisions one at a time. It changes nothing until you answer.
-
-```text
-/catch-up
-```
+By default, the commits stay on the branch. No merge, push or pull request. Keep the implementation thread unarchived while you need its worktree. Run `/catch-up` in the supervisor thread for progress and outstanding decisions.
 
 ## Delegate from the composer
 
-Use the Delegate button beside the voice button or choose **Delegate…** from the `+` menu. In compact layouts, use the menu. The dialog lets you change models, review and other settings for this run only.
+Choose **Delegate…** from the `+` menu to use your draft, a Markdown file, a tracker task or agreed next steps. You can change models and review for this run. For agreed steps, you can also type `/delegate task=conversation`.
 
-In **Task**, choose **Text in the composer** to use your draft as the task. If you choose **Next steps agreed in this conversation**, **A Markdown file** or **Task tracker**, your draft becomes extra instructions. To skip the dialog and use saved settings, choose **Send as delegated task** from the send menu.
+**Tracker tasks:** Browsing doesn’t change tasks. Submitting one allows bb Tasks updates by default, even for investigations. File-based trackers stay read-only by default. To avoid tracker writes, skip dispatch and use a direct request such as `/delegate tracker=bb-tasks task=DOC-12 trackerUpdates=off`. See [tracker setup and permissions](docs/guide.md#choose-a-tracker-task).
 
 ![Delegate dialog with agreed next steps selected and the default models, review and planning settings](docs/images/delegate.png)
 
 ## Change the defaults
 
-Open **Settings → Installed plugins → Delegate** for all projects. Use the **Delegate** row in the thread context card for project or thread settings. Thread settings override project settings, which override the defaults for all projects. If the card isn’t visible, see [troubleshooting](docs/guide.md#troubleshooting) or use the [CLI](docs/guide.md#cli).
-
-| Setting | Default |
-| --- | --- |
-| Automatic delegation | Off |
-| Child models | Same as the supervisor |
-| Parallel work | Split independent work, with up to four children running at once |
-| Fix limit | Five passes per task |
-| Independent review | When a change is risky |
-| Accepted work | Leave the branch for you |
-| Tracker updates | Update bb Tasks but leave file-based trackers unchanged |
-
-To enable [automatic delegation](docs/guide.md#automatic-delegation), set `delegation` to `prefer` or `strict`.
-
-See the [user guide](docs/guide.md) for task sources, stop conditions, tracker permissions and all settings. For local development, see [Contributing](CONTRIBUTING.md).
+[Automatic delegation](docs/guide.md#automatic-delegation) is off. Open **Settings → Installed plugins → Delegate** for all projects or the **Delegate** row in the thread context card for project or thread settings. The [user guide](docs/guide.md) covers review limits, landing options and the CLI.
 
 ## Licence
 

@@ -4,9 +4,11 @@
 
 ## Task sources
 
-Run `/delegate` in the thread where you want to follow the work. That thread becomes the supervisor. You authorise it to start child threads and worktrees, send messages to the children and have implementers commit on their worktree branches. [Landing](#landing) and [tracker updates](#task-trackers) have separate settings.
+Start in a top-level thread that isn’t a fork. You can use both `/delegate` and `/catch-up` there. Children and forks still get `/delegate`, but not `/catch-up` or the automatic delegation policy.
 
-The supervisor checks these sources in order and uses the first match:
+Running `/delegate` makes the current thread the supervisor. You authorise it to start child threads and worktrees, send messages to the children and have implementers commit on their worktree branches. Children consume provider quota and normally inherit the supervisor’s permission mode, adjusted for the child provider. [Landing](#landing) and [tracker updates](#task-trackers) have separate settings.
+
+You don’t need a tracker for a text request, agreed next steps or a Markdown file. The supervisor checks these sources in order and uses the first match:
 
 1. `/delegate task=conversation` uses the next steps you agreed on in this thread, excluding ideas you set aside.
 2. `/delegate task="docs/import plan.md"` reads an existing file. Relative paths start in the current workspace. An existing file takes precedence unless the request explicitly pairs a built-in tracker with a bare ID in its format. For example, `tracker=taskmd task=Makefile` and `tracker=bb-tasks task=DOC-12` name tracker tasks even when those files exist. Use `task=./Makefile` to specify the file. Saved settings alone don’t change file precedence.
@@ -32,7 +34,7 @@ Three options apply only to the request. You can’t save them with `bb delegate
 | `kind` | Supervisor chooses | `implement` for a change or `investigate` for an answer |
 | `base` | Current branch | Branch to start worktrees from |
 
-If a fix depends on facts nobody has established yet, the supervisor can investigate first and include the findings in the implementation brief. An investigation leaves the project unchanged. For a bug, the report should explain how to reproduce it, where the failing case differs from a working one and what evidence supports the proposed cause.
+If a fix depends on facts nobody has established yet, the supervisor can investigate first and include the findings in the implementation brief. Investigators are instructed to leave the project unchanged. This isn’t a read-only sandbox. The supervisor [checks for changes](#review-and-fixes), and a tracked investigation can still update the tracker. For a bug, the report should explain how to reproduce it, where the failing case differs from a working one and what evidence supports the proposed cause.
 
 ## Composer
 
@@ -40,27 +42,44 @@ Use **Delegate…** in the `+` menu or the button beside the voice button. The b
 
 With **Text in the composer**, the draft is the task. With another source, the draft and anything you type in the extra instructions box go under `Extra instructions:`. You can supply a file path or tracker reference without a draft. Only existing threads can use agreed next steps.
 
-**Send as delegated task** in the send menu skips the dialog and uses saved settings. In an existing thread, a completely empty draft uses the agreed next steps. Attachments count as draft content, so an attachment-only draft needs task text. In a new thread the send menu always needs text. Wait for uploads to finish before sending. If you can’t send, see [troubleshooting](#troubleshooting).
+With a text draft, **Send as delegated task** in the send menu skips the dialog and uses saved settings. bb 0.51 only shows the send menu when you can submit. With an empty draft in an existing thread, choose **Next steps agreed in this conversation** in the dialog or type `/delegate task=conversation`. An attachment alone isn’t task text. Wait for uploads to finish before sending. If you can’t send, see [troubleshooting](#troubleshooting).
 
 ### Choose a tracker task
 
-Choose **Task tracker** as the task source. The **Task tracker** setting under **Planning and tasks** starts with your saved choice. Changing it here affects only this run.
+Choose **Task tracker** as the task source. The **Task tracker** setting under **Planning and tasks** starts with your saved choice. Changing it here affects only this run. Browsing or selecting a suggestion doesn’t change or reserve a task.
 
-Focus **Task ID or selector** to list open tasks from bb Tasks or taskmd. Type part of a key or title to filter the list. Click a row or highlight it with ↑/↓ and press Enter. Delegate sends the selected tracker and ID, for example `tracker=bb-tasks task=DOC-12` or `tracker=taskmd task=001`, even if the saved setting matches. A new worktree can’t switch that selection to another tracker. Enter without a highlighted row keeps what you typed. You can always type an ID, `next` or `next:<goal-id>`, even when the list is unavailable.
+**Submitting a task uses the saved `trackerUpdates` setting, even for an investigation.** By default the supervisor can update bb Tasks but not file-based trackers. The dialog has no one-run control for updates. To investigate without tracker writes, skip [bb Tasks dispatch](#dispatch-a-bb-tasks-task-to-a-supervisor) and type a direct request instead, replacing the example key:
 
-Delegate reads backlog, to-do, in-progress and in-review tasks from the one bb Tasks project linked to your bb project. To link a project, open one of its tasks in bb Tasks, choose **Dispatch target → Link a bb project** and select your bb project.
+```text
+/delegate kind=investigate tracker=bb-tasks task=DOC-12 trackerUpdates=off
+```
 
-For bb Tasks, Delegate loads up to four pages of 500 tasks and tells you if there are more. Filtering searches only the loaded tasks. Choose **Refresh** to reload them or **Retry** after an error. Listing tasks doesn’t change or reserve them.
+Focus **Task ID or selector** to list open tasks from bb Tasks or taskmd. Type part of a key or title to filter the list. Click a row or highlight it with ↑/↓ and press Enter. When you submit, Delegate sends the selected tracker and ID, for example `tracker=bb-tasks task=DOC-12` or `tracker=taskmd task=001`, even if the saved setting matches. A new worktree can’t switch that selection to another tracker. Enter without a highlighted row keeps what you typed. You can always type an ID, `next` or `next:<goal-id>`, even when the list is unavailable.
 
-With automatic detection, Delegate checks for `.taskmd.yaml` at the root of the current or reused workspace, including on remote machines. In a bb Git worktree, if that file is missing, Delegate checks the project checkout on that machine. This also works when Git excludes the configuration locally. The picker tells you when it uses the project checkout for tasks. Delegate never searches other machines or copies the config. Before a new workspace exists it checks the selected host’s project checkout, or the primary checkout by default. The new workspace may differ. For a custom or personal folder, start the thread first or choose **bb Tasks** explicitly to skip detection. Automatic detection requires an ordinary `.taskmd.yaml` file at the root for taskmd. Only a missing file selects bb Tasks automatically. A directory, symlink or failed check gives an error instead.
+For bb Tasks suggestions, install the **Tasks** plugin and link exactly one Tasks project to your bb project. Delegate lists backlog, to-do, in-progress and in-review tasks from that project. To link a project, open one of its tasks in bb Tasks, choose **Dispatch target → Link a bb project** and select your bb project.
+
+For bb Tasks, Delegate loads up to four pages of 500 tasks and tells you if there are more. Filtering searches only the loaded tasks. Choose **Refresh** to reload them or **Retry** after an error.
+
+Before a new workspace exists, Delegate checks the selected host’s project checkout, or the primary checkout by default. The new workspace may differ. For a custom or personal folder, start the thread first or choose **bb Tasks** explicitly to skip detection.
 
 With **No tracker**, choose another tracker or change the task source before sending. For a custom tracker, save a [tracker guide](#custom-adapters) in Delegate settings and enter the reference manually.
 
 #### taskmd suggestions
 
-Delegate runs `taskmd list --format json --no-color` on the workspace machine, not on the bb server. It runs in the chosen tracker directory and keeps taskmd’s default unified worktree reads. Explicit taskmd lets the CLI handle an existing local config, including a symlink. Only if the worktree config is missing does it check the project checkout on the same machine. If the local config is absent and bb can’t confirm whether the workspace is a worktree, both modes stop with an error. Both require a regular config in the fallback checkout and report a broken checkout, symlink or access error instead of switching locations. With neither config, explicit taskmd runs in the workspace using normal CLI lookup, which can find `.taskmd.yaml` in a parent folder. The list includes blocked and in-progress tasks, not just ready work. Delegate excludes completed and cancelled tasks and shows up to 2,000 distinct IDs. It checks the workspace and tracker again before sending a selection, without listing tasks again. Manual entries keep your tracker setting, including automatic detection.
+taskmd is optional. For suggestions, install a trusted native taskmd binary on the workspace machine (macOS or Linux). Delegate runs `taskmd list --format json --no-color` there, not on the bb server. It uses the chosen tracker directory and keeps taskmd’s default unified worktree reads.
 
-- Use a trusted native installation on macOS or Linux. Delegate checks `/opt/homebrew/bin/taskmd` on macOS, then `/usr/local/bin/taskmd` and `/usr/bin/taskmd`. It accepts macOS Homebrew links to the taskmd Cellar. It ignores `PATH`, shell wrappers, other link targets and binaries inside the workspace. The installation directories and system Git must be trustworthy. Delegate doesn’t verify publisher signatures or sandbox taskmd’s file reads.
+The list shows up to 2,000 distinct IDs. It includes blocked and in-progress tasks but excludes completed and cancelled tasks. Choose **Refresh** to reload the list. Before sending a selection, Delegate checks the workspace and tracker again without reloading the list. Manual entries keep your tracker setting, including automatic detection.
+
+Delegate checks for `.taskmd.yaml` at the root of the current or reused workspace, including on remote machines. Only if it’s missing in a bb Git worktree does Delegate check the project checkout on the same machine. This works even when Git excludes the config locally. The picker tells you when it uses the project checkout. Delegate never searches other machines or copies the config.
+
+- **Automatic detection** requires a regular config file. A directory or symlink causes an error. If no eligible checkout has a config, Delegate uses bb Tasks.
+- **Explicit taskmd** lets the CLI handle an existing workspace config, including a symlink. If no eligible checkout has a config, taskmd runs in the workspace using normal CLI lookup, which can find `.taskmd.yaml` in a parent folder.
+
+Both modes stop if the workspace config is missing and bb can’t confirm whether the workspace is a worktree. In the fallback project checkout, any config must be a regular file, not a symlink. Neither mode switches locations if a checkout is broken or a check fails.
+
+**Installation and limits**
+
+- Delegate checks `/opt/homebrew/bin/taskmd` on macOS, then `/usr/local/bin/taskmd` and `/usr/bin/taskmd`. It accepts macOS Homebrew links to the taskmd Cellar. It ignores `PATH`, shell wrappers, other link targets and binaries inside the workspace. The installation directories and system Git must be trustworthy. Delegate doesn’t verify publisher signatures or sandbox taskmd’s file reads.
 - The picker supplies a minimal environment with `/usr/bin:/bin` for Git, without your shell, home directory variable or `TASKMD_*` overrides. The supervisor’s own CLI environment can differ. The picker stops after 10 seconds or 4 MiB of combined output. It doesn’t automatically retry.
 - Suggestions require a JSON array (tested with taskmd 0.8.1). IDs must start with an ASCII letter or digit and contain only letters, digits, `_` or `-` (128 characters maximum). `next` and `conversation` are reserved. Invalid JSON, malformed rows or invalid open task IDs stop the listing. Delegate skips closed tasks and omits individual display fields with invalid types, unsafe controls or excessive length (512 characters for titles, 64 for statuses and priorities). Unicode titles, including compound emoji, are supported. Type the reference manually if your installation, platform or IDs aren’t supported.
 
@@ -87,15 +106,15 @@ With `split=auto`, the supervisor can divide a request into tasks. It runs them 
 
 Independent worktrees start at the same verified commit. Dependent work waits for the prerequisite to pass review and starts at its accepted commit. Starting there doesn’t authorise changes to the prerequisite branch. The supervisor records the intended destination separately.
 
-Worktrees start from committed history. If an implementation needs local edits, the supervisor asks you to commit them or confirm that it should start without them. An investigator examining uncommitted changes works read-only in the current environment instead. The supervisor also uses read-only checks there. Temporary scripts or fixtures for an investigation are allowed only in a new isolated worktree.
+Worktrees start from committed history. If an implementation needs local edits, the supervisor asks you to commit them or confirm that it should start without them. For a question about uncommitted changes, the investigator uses the current environment instead. Both agents are instructed to skip commands that write files there, including generated output. Temporary scripts or fixtures for an investigation are allowed only in a new isolated worktree.
 
 ## Review and fixes
 
 The supervisor reads the diff and runs the checks itself. For investigations it checks the answers against the cited files, reproduction steps or command output. Implementations must start and finish in a clean worktree. For investigations the supervisor compares the final state with the starting state, including staged, unstaged and untracked files. It preserves existing work, reports unexplained changes rather than undoing them and keeps sensitive diffs out of task records and reports.
 
-Independent review adds a read-only reviewer in the implementer’s environment after the supervisor’s own review passes. The reviewer gets a separate thread even if it uses the same model. The supervisor decides which findings need fixes. A request for a new feature outside the task goes back to you or into the report as a possible follow-up.
+Independent review adds a reviewer in the implementer’s environment after the supervisor’s own review passes. The reviewer is instructed not to change files. The reviewer gets a separate thread even if it uses the same model. The supervisor decides which findings need fixes. A request for a new feature outside the task goes back to you or into the report as a possible follow-up.
 
-- `review=auto` requests review for risky changes such as migrations, security or permission changes, concurrency, public interfaces, deletions, large diffs (roughly 400 changed lines or more) or work that took at least two fix passes. After fixes the supervisor reassesses the risk and requests another review if newly required or if the fixes went beyond the findings.
+- `review=auto` (default) requests review for risky changes such as migrations, security or permission changes, concurrency, public interfaces, deletions, large diffs (roughly 400 changed lines or more) or work that took at least two fix passes. After fixes the supervisor reassesses the risk and requests another review if newly required or if the fixes went beyond the findings.
 - `review=independent` requires independent review for every implementation and again after fixes.
 - `review=supervisor` leaves review to the supervisor alone.
 
@@ -118,7 +137,7 @@ The supervisor sends a notification and explains what it tried and what it needs
 
 | Setting | Result |
 | --- | --- |
-| `land=none` | Leave the branch and worktree for you. No merge, push or pull request. |
+| `land=none` (default) | Leave the branch and worktree for you. No merge, push or pull request. |
 | `land=ff` | Fast-forward the destination to the exact accepted commit in a clean checkout. No merge commit. |
 | `land=pr` | Push the accepted commit to the source branch and open a pull request with `gh`. You need remote access and an authenticated GitHub CLI. The PR stays open for review. |
 
@@ -160,7 +179,7 @@ For each key, a one-run choice takes precedence over the thread setting, then th
 
 With `off`, use `/delegate` or ask explicitly. `prefer` asks the agent to delegate investigation and implementation but allows quick reads and trivial edits of a line or two. `strict` tells it to delegate coding, investigation, bug reproduction and audits, and not to edit project files itself. It can still read files to plan, answer questions and review work.
 
-The policy gives instructions to top-level threads only. It doesn’t enforce permissions or apply to children or side chats. Even under `strict`, you can explicitly ask the agent to do a particular task itself.
+The policy gives instructions only to top-level threads that aren’t forks. It doesn’t enforce permissions. Even under `strict`, you can explicitly ask the agent to do a particular task itself.
 
 ### Models and reasoning
 
@@ -174,7 +193,9 @@ All nine profile keys default to empty. Each accepts a name of up to 120 charact
 
 **Use supervisor’s model** clears all three fields for that role. The child then uses the profile of whichever thread runs `/delegate`. An explicit saved profile doesn’t fill gaps from the supervisor. Choose a provider, a model and a reasoning level if the model offers one.
 
-Leave the reasoning level blank only if bb confirms the model has no selectable levels. In that case the picker clears any previous level. Before starting each child, [the spawn command](#spawn-a-child) reads the current settings and checks the exact model and level at the destination, including any changes for this run. If it can’t verify your choices, the supervisor asks you what to use.
+Leave the reasoning level blank only if bb confirms the model has no selectable levels. In that case the picker clears any previous level. Before starting each child, [the spawn command](#spawn-a-child) reads the current settings and checks the exact model and level at the destination, including any changes for this run. If it can’t verify your choices, the supervisor asks you what to use. See [troubleshooting](#troubleshooting) if a working supervisor model fails this check.
+
+For one run, selecting a role’s profile in the dialog supplies all three values, even those that match saved settings. A conversational request overrides only the keys you specify. For example, if you name only an investigator model, the supervisor checks whether the existing provider and reasoning settings work with it. Neither method changes saved settings.
 
 ## CLI
 
@@ -244,12 +265,12 @@ The JSON result contains `id`, `environmentId`, `role`, `profile`, `overrides` a
 
 With `tracker=auto`, Delegate uses [taskmd](../skills/delegate/trackers/taskmd.md) if the workspace root or, for a bb Git worktree, the project checkout on the same machine contains `.taskmd.yaml`. The workspace takes precedence. Otherwise Delegate uses [bb Tasks](../skills/delegate/trackers/bb-tasks.md). Select `taskmd` or `bb-tasks` explicitly to override detection, `custom` for another adapter or `none` to require a different source. If the chosen CLI can’t resolve the project or task, the supervisor reports the problem instead of switching trackers.
 
-Only the supervisor updates the tracker. Writes include status changes, reports, sub-tasks and thread attachments. `trackerUpdates=off` forbids them and `on` allows them. `auto` permits writes to bb Tasks and reads file-based trackers without changing them. For a custom tracker, `auto` follows the adapter’s documented default or stays read-only. The supervisor never commits or pushes tracker files unless you ask.
+Only the supervisor may update the tracker. The same rules apply to implementations and investigations. Writes include status changes, reports, sub-tasks and thread attachments. `trackerUpdates=off` forbids them and `on` allows them. `auto` permits writes to bb Tasks and reads file-based trackers without changing them. For a custom tracker, `auto` follows the adapter’s documented default or stays read-only. The supervisor never commits or pushes tracker files unless you ask.
 
 Use one supervisor at a time to pick ready work from a tracker. Listing tasks doesn’t reserve them. The supervisor skips tasks already in progress unless named explicitly, rechecks readiness as tasks finish and doesn’t pick the same task twice in a run. When writes are allowed, it checks the status and marks the task started before starting a child. If that update fails, it reports the failure rather than assuming it claimed the task.
 
 - **bb Tasks** uses `todo` tasks in the tracker project or direct sub-tasks of the named goal. Use the tracker project prefix or ID, not the bb project ID. Only one level of sub-tasks is supported. When writes are allowed, the supervisor comments on stopped tasks without changing their status.
-- **taskmd** uses pending tasks with no unfinished dependencies or direct children. Goal selection excludes outside prerequisites and reports blockers. The default list has five recommendations, so filtering may require a larger limit. The supervisor resolves the tracker directory again from bb metadata, because the request contains only the tracker and ID. It uses that directory for reads, `next` and permitted writes without changing the code checkout or Git base. taskmd can read across worktrees but writes only in the selected tracker checkout. Check that checkout before enabling writes. When writes are allowed, the supervisor marks stopped tasks as `blocked`.
+- **taskmd** uses pending tasks with no unfinished dependencies or direct children. Goal selection excludes outside prerequisites and reports blockers. The default list has five recommendations, so filtering may require a larger limit. The supervisor resolves the tracker directory again from bb metadata because the picker sends the tracker and ID, not the directory. It uses that directory for reads, `next` and permitted writes without changing the code checkout or Git base. taskmd can read across worktrees but writes only in the selected tracker checkout. Before writing, the supervisor checks that the tracker location hasn’t changed and the task belongs to that checkout. If it can’t confirm both, it stops. When writes are allowed, the supervisor marks stopped tasks as `blocked`.
 
 When writes and the adapter allow it, the supervisor creates sub-tasks for split work and reports the overall result on the parent. Otherwise it keeps the split in thread storage. An accepted investigation or landed implementation counts as done. An unlanded branch or open PR stays in review. The parent stays open until all its parts qualify as done.
 
@@ -310,10 +331,11 @@ bb tasks dispatch DOC-12 --preset "Delegate supervisor"
 
 | Problem | What to check |
 | --- | --- |
-| No Delegate row | The thread context card needs a wide enough pane and bb’s `threadContextCard` experiment. The composer and CLI work without it. If the row says **Retry**, select it to reload settings. |
+| No Delegate row | Use the thread header button in bb 0.51. It pins or unpins the context card when there’s room beside the transcript, or opens it as a popover in a narrow pane. The composer and CLI work without it. If the row says **Retry**, select it to reload settings. |
 | Delegate is disabled | Wait for the current turn to finish. Finish or cancel any model edit and supply the required task text or reference. The dialog can’t steer a running turn. |
 | Send is blocked | Wait for uploads to finish, check the draft and selected project, then retry. |
 | Model warning | Check the provider, model and reasoning level for the affected role under **Models**. Use `bb delegate settings --json` to see which profile applies. |
+| `invalid_profile` or unverified reasoning levels | Even with `issue: null` in `bb delegate settings --json`, starting a child requires bb to verify the exact model’s reasoning options on the target machine. No child starts if that check fails. Check provider access and model discovery there, then retry or select a verifiable profile for that role in the run dialog. Choose a supported level unless bb confirms there are none. |
 | Delegate stopped working after a bb update | Run `bb plugin list` to check Delegate’s status. The [SDK compatibility notes](../CONTRIBUTING.md#sdk-compatibility) list the experimental APIs Delegate uses. |
 | Unexpected settings | Check thread and project overrides before changing global settings. A run-only change won’t appear in saved values. |
 

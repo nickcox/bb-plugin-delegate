@@ -1,6 +1,6 @@
 # Contributing to Delegate
 
-For ordinary use, [install from GitHub](README.md#install). To clone the private repository, you need GitHub access to it and Git authentication over HTTPS on your development machine. Use bb 0.50 or later with the `bb` CLI. We recommend Node.js 24 with npm for development.
+For ordinary use, [install a tagged release from GitHub](README.md#install). bb supplies npm for Git installs. To develop from a checkout, use Git, bb 0.50 or later with the `bb` CLI, and Node.js with npm (we recommend Node.js 24). You’ll need access to GitHub and the npm registry.
 
 ## Build and test
 
@@ -18,7 +18,7 @@ git diff --check
 
 ## Try a local build
 
-To load this checkout in bb, run this from the repository root:
+A local install runs the checkout with full trust. Review the code first. In a bb setup without another copy of Delegate installed, run this from the repository root:
 
 ```sh
 bb plugin install .
