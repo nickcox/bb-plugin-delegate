@@ -632,6 +632,40 @@ test("picker permits blank reasoning only for known empty choices", async (t) =>
   assert.equal((await pick("medium")).issue, null);
 });
 
+test("run picker profiles survive changes to saved settings for every role", async t => {
+  const harness = await setUp();
+  t.after(() => harness.lifecycle.dispose());
+  const target = { threadId: "thr_1" };
+  for (const role of ["implement", "investigate", "review"] as const) {
+    const keys = PROFILE_KEYS[role];
+    const profile = (provider: string, model: string, reasoning: string) => ({
+      [keys.provider]: provider, [keys.model]: model, [keys.reasoning]: reasoning,
+    });
+    const save = async (set: object) => await harness.behavior.callRpc("settings_update", {
+      ...target, level: "thread", set,
+    }) as SettingsView;
+    const pick = profile("codex", modelIds.codex, "high");
+    const inherit = profile("", "", "");
+    for (const [before, selection] of [
+      [profile("codex", "previous", "high"), pick], [pick, pick], [inherit, inherit],
+    ]) {
+      const saved = await save(before);
+      const args = runArguments(saved.values, selection, "auto").split(" ");
+      assert.equal(args.length, 3);
+      const changed = await save(profile("pi", modelIds.pi, "low"));
+      const result = await harness.behavior.runCli([
+        "settings", "--json", ...args.flatMap(pair => ["--override", pair]),
+      ], target);
+      assert.equal(result.exitCode, 0, result.stderr);
+      const view = JSON.parse(result.stdout ?? "") as SettingsView;
+      assert.deepEqual(view.profiles[role], selection === inherit ? saved.profiles[role] : {
+        provider: "codex", model: modelIds.codex, reasoning: "high", sameAsThread: false, issue: null,
+      });
+      assert.deepEqual((await settingsFor(harness, target)).levels, changed.levels);
+    }
+  }
+});
+
 test("run-only CLI overrides check effective profiles without changing saved settings", async (t) => {
   const harness = await setUp();
   t.after(() => harness.lifecycle.dispose());
@@ -792,6 +826,61 @@ for (const level of ["global", "project", "thread"] as const) {
     assert.equal(next.values.passes, 2);
   });
 }
+
+for (const level of ["thread", "project", "global"] as const) {
+  test(`delayed ${level} lookup cannot overwrite a later save, even across a failed lookup`, async t => {
+    const harness = await setUp();
+    t.after(() => harness.lifecycle.dispose());
+    let release!: () => void;
+    const delay = new Promise<void>(resolve => { release = resolve; });
+    let lookups = 0;
+    harness.inspection.sdk.stub("threads.get", async ({ threadId }: { threadId: string }) => {
+      const n = ++lookups;
+      if (n === 1) await delay;
+      if (n === 2) throw new Error("lookup failed");
+      return makeThreadResponse({ id: threadId, projectId: "proj_a" });
+    });
+    const target = { threadId: "thr_1" };
+    const save = (land: string) => harness.behavior.callRpc("settings_update", { ...target, level, set: { land } });
+    const first = save("pr");
+    const failed = assert.rejects(save("ff"), /lookup failed/);
+    // Let the fake host dispatch both RPCs before invoking the CLI.
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(lookups, 2);
+    const last = level === "thread" ? save("none") : harness.behavior.runCli(
+      ["set", "land", "none", "--level", level, "--project", "proj_a"], {},
+    ).then(result => assert.equal(result.exitCode, 0, result.stderr));
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(lookups, level === "thread" ? 3 : 2);
+    assert.equal(harness.inspection.realtimeSignals.length, 0);
+    release();
+    await Promise.all([first, failed, last]);
+    assert.equal((await settingsFor(harness, target)).levels[level].land, "none");
+  });
+}
+
+test("CLI provider validation cannot delay a save past a later RPC write", async t => {
+  const harness = await setUp();
+  t.after(() => harness.lifecycle.dispose());
+  let release!: () => void;
+  const delay = new Promise<void>(resolve => { release = resolve; });
+  let calls = 0;
+  harness.inspection.sdk.stub("providers.catalog", async () => {
+    if (++calls === 1) await delay;
+    return providerIds.map(id => ({ id, enabled: true, available: true }));
+  });
+  const first = harness.behavior.runCli(["set", "provider", "pi", "--level", "project", "--project", "proj_a"], {});
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(calls, 1);
+  const last = harness.behavior.callRpc("settings_update", {
+    threadId: "thr_1", level: "project", set: { provider: "codex" },
+  });
+  await new Promise(resolve => setImmediate(resolve));
+  release();
+  assert.equal((await first).exitCode, 0);
+  await last;
+  assert.equal((await settingsFor(harness, { projectId: "proj_a" })).values.provider, "codex");
+});
 
 test("a failed metadata write does not block the next queued update", async (t) => {
   const harness = await setUp();

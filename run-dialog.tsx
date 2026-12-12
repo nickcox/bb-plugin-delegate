@@ -146,7 +146,7 @@ function DelegateForm({ composer, onClose }: {
   onClose: () => void;
 }) {
   const target = targetForComposer(composer);
-  const { settings, error, refetch } = useDelegateSettings(target);
+  const { settings, error, refetch, isCurrent } = useDelegateSettings(target);
   const [editing, setEditing] = useState<ProfileRole[]>([]);
   const onEditing = useCallback((role: ProfileRole, active: boolean) => {
     setEditing((roles) => active ? [...roles, role] : roles.filter((item) => item !== role));
@@ -173,7 +173,7 @@ function DelegateForm({ composer, onClose }: {
   const checking = useRef<AbortController | null>(null);
   // Cancel before the next form can use an answer for the previous request.
   useLayoutEffect(() => () => checking.current?.abort(),
-    [workspace, source, fileInput, task.value, task.selection, instructions, kind, run, settings, editing, composer.draft]);
+    [workspace, source, fileInput, task.value, task.selection, instructions, kind, run, settings, error, editing, composer.draft]);
   if (settings === null || target === null) {
     return <LoadStatus error={error} retry={refetch} />;
   }
@@ -193,7 +193,7 @@ function DelegateForm({ composer, onClose }: {
       : settings.profiles[role].issue;
 
   const send = async () => {
-    if (composer.isRunning || sending || problem) return;
+    if (composer.isRunning || sending || problem || !isCurrent()) return;
     setSending(true);
     setSendError(null);
     try {
@@ -202,7 +202,7 @@ function DelegateForm({ composer, onClose }: {
         checking.current = controller;
         if (source === "file") await validateMarkdownFile(sdk, workspace, reference, controller.signal);
         else await task.checkSelection(controller.signal);
-        if (controller.signal.aborted || fileScope(composer) !== scope) return;
+        if (controller.signal.aborted || fileScope(composer) !== scope || !isCurrent()) return;
         checking.current = null;
       }
       await sendDelegate(composer, {
@@ -211,7 +211,7 @@ function DelegateForm({ composer, onClose }: {
         source,
         reference,
         instructions,
-      });
+      }, isCurrent);
       onClose();
     } catch (cause) {
       if (!checking.current?.signal.aborted) {
@@ -288,6 +288,9 @@ function DelegateForm({ composer, onClose }: {
           }}
         />
       </div>
+      {error !== null && (
+        <LoadStatus error={`Could not refresh settings. Retry before sending. ${error}`} retry={refetch} />
+      )}
       {sendError === null ? null : (
         <p role="alert" className="mt-2 text-sm text-destructive [overflow-wrap:anywhere]">
           {sendError}
@@ -310,7 +313,7 @@ function DelegateForm({ composer, onClose }: {
         </Button>
         <Button
           size="sm"
-          disabled={sending || editing.length > 0 || problem !== null || composer.isRunning}
+          disabled={sending || editing.length > 0 || error !== null || problem !== null || composer.isRunning}
           onClick={() => void send()}
         >
           <Icon name={ICON} className="size-4" />

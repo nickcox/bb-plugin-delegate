@@ -227,7 +227,7 @@ bb delegate spawn --role review --environment "<environment-id>" \
   --title "Review: <task>" --prompt "$(cat "$review_brief")"
 ```
 
-Only an explicit request in conversation or a change in the run picker supplies overrides. Pass only the requested profile keys for that role and run, with a nonblank reason. For example, for “delegate an investigation for me using Opus 5.5”:
+Selecting a profile in the run picker sends its provider, model and reasoning together, even if they match saved settings. Roles you leave untouched or hide use saved settings. For a request in conversation, pass only the requested profile keys for that role and run. Give a nonblank reason for overrides. For example, for “delegate an investigation for me using Opus 5.5”:
 
 ```sh
 bb delegate spawn --role investigate --machine "<machine-id>" --base-branch "<base-ref>" \

@@ -213,6 +213,7 @@ function TrackerGuideInput({
 type Editing = (role: ProfileRole, editing: boolean) => void;
 
 function ProfilePicker({
+  runOnly,
   target,
   onEditing,
   role,
@@ -222,6 +223,7 @@ function ProfilePicker({
   issue,
 }: {
   role: ProfileRole;
+  runOnly: boolean;
   target: ReturnType<typeof pickerTarget>;
   onEditing?: Editing;
   values: DelegateSettings;
@@ -247,7 +249,7 @@ function ProfilePicker({
   const keys = PROFILE_KEYS[role];
   const set = (provider: string, model: string, reasoning: string) => {
     if (
-      provider === values[keys.provider] &&
+      !runOnly && provider === values[keys.provider] &&
       model === values[keys.model] &&
       reasoning === values[keys.reasoning]
     ) return;
@@ -453,6 +455,7 @@ export function SettingsFields({
         <ProfilePicker
           key={JSON.stringify([target, role, ...profileKeys(role).map((key) => values[key])])}
           target={target}
+          runOnly={runFields !== undefined}
           onEditing={onEditing}
           role={role}
           values={values}

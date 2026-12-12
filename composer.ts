@@ -77,7 +77,11 @@ function blocked(composer: Composer) {
 
 const sending = new Set<string>();
 
-export async function sendDelegate(composer: Composer, request: Omit<DelegateRequest, "draft">) {
+export async function sendDelegate(
+  composer: Composer,
+  request: Omit<DelegateRequest, "draft">,
+  settingsCurrent = () => true,
+) {
   if (composer.isRunning) throw new Error("Wait for the current turn to finish.");
   if (composer.isSubmitting || sending.has(composer.key)) {
     throw new Error("A message is already being sent.");
@@ -129,6 +133,7 @@ export async function sendDelegate(composer: Composer, request: Omit<DelegateReq
         if (!waitForRender || !emptyBlock(composer) || i >= 30) throw blocked(composer);
         await new Promise((resolve) => setTimeout(resolve, 16));
       }
+      if (!settingsCurrent()) throw new Error("Settings changed or failed to refresh. Check them before sending again.");
       await composer.submit({ experimental_mode: "queue-if-active" });
     } catch (cause) {
       composer.replace((current) => matches(current, attempted)

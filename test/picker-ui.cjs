@@ -16,8 +16,10 @@ async function loadDialog() {
       build.onResolve({ filter: /^@get-bb\/plugin-sdk\/app$/ }, () => ({ path: "sdk", namespace: "fake" }));
       build.onLoad({ filter: /.*/, namespace: "fake" }, () => ({ contents: `
         export const useComposer = () => global.composer, useComposers = () => [global.composer],
-          useSdk = () => global.sdk, useRpc = () => global.rpc, useRealtime = () => {},
-          experimental_Icon = () => null, experimental_ProviderModelPicker = () => null;
+          useSdk = () => global.sdk, useRpc = () => global.rpc,
+          useRealtime = (_, refresh) => { global.refreshSettings = refresh; },
+          experimental_Icon = () => null, experimental_ProviderModelPicker = ({ value, onChange }) =>
+            require('react').createElement('button', { onClick: () => onChange(value) }, 'Confirm model');
       ` }));
     } }],
   });
@@ -439,4 +441,51 @@ test("Markdown and task pickers in the run dialog", async t => {
   await send();
   await waitFor(() => assert.equal(sent.at(-1), "/delegate task=next:GOAL-1\n\nExtra instructions:\ndraft"));
   assert.equal(calls.length, listings);
+
+  // A failed realtime refresh during a file check must leave the form open.
+  await waitFor(() => assert.equal(screen.queryByRole("dialog"), null));
+  global.composer.scope = { kind: "thread", threadId: "t" };
+  global.composer.selection = null;
+  global.composer.draft = { text: "draft", mentions: [], attachments: [] };
+  const profile = { provider: "pi", model: "test-model", reasoning: "high" };
+  const validation = Promise.withResolvers();
+  const retry = Promise.withResolvers();
+  let checking, loads = 0, picks = 0;
+  global.sdk.files.read = async ({ signal }) => { checking = signal; await validation.promise; };
+  global.rpc.call = async method => {
+    if (method === "profile_pick") { picks++; return { ...profile, issue: null }; }
+    assert.equal(method, "settings_get");
+    if (++loads === 2) throw Error("settings offline");
+    if (loads === 3) await retry.promise;
+    return {
+      threadId: "t", environmentId: "e", values: { ...DEFAULT_SETTINGS, ...profile },
+      profiles: { implement: { issue: null }, investigate: { issue: null }, review: { issue: null } },
+    };
+  };
+  const count = sent.length;
+  openRunDialog(global.composer);
+  await user.selectOptions(await screen.findByLabelText("Task"), "file");
+  await user.type(screen.getByLabelText("File path"), "plan.md");
+  await user.type(screen.getByLabelText("Extra instructions"), "Keep this");
+  await user.click(screen.getByText("Confirm model"));
+  await send();
+  await waitFor(() => assert.ok(checking));
+  global.refreshSettings();
+  await screen.findByText(/Could not refresh settings.*settings offline/);
+  assert.ok(checking.aborted);
+  validation.resolve();
+  await user.click(screen.getByText("Retry"));
+  assert.ok(disabled());
+  await send();
+  assert.equal(sent.length, count);
+  assert.equal(global.composer.draft.text, "draft");
+  retry.resolve();
+  await waitFor(() => assert.ok(!disabled()));
+  assert.equal(screen.getByLabelText("File path").value, "plan.md");
+  assert.equal(screen.getByLabelText("Extra instructions").value, "Keep this");
+  await send();
+  await waitFor(() => assert.equal(sent.length, count + 1));
+  assert.match(sent.at(-1), /provider=pi model=test-model reasoning=high task=plan.md/);
+  assert.equal(loads, 3);
+  assert.equal(picks, 1);
 });

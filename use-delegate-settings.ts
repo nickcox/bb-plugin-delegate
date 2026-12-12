@@ -26,7 +26,8 @@ export function useDelegateSettings(target: Target | null) {
     [threadId, projectId],
   );
   const result = useMemo(() => latestResult<SettingsView>(), [ids, hasTarget]);
-  const { value: settings, error, saveError } = useSyncExternalStore(result.subscribe, result.getSnapshot);
+  const snapshot = useSyncExternalStore(result.subscribe, result.getSnapshot);
+  const { value: settings, error, saveError } = snapshot;
   const refetch = useCallback(() => {
     if (hasTarget) void result.request(() => rpc.call("settings_get", ids));
   }, [rpc, ids, hasTarget, result]);
@@ -42,5 +43,7 @@ export function useDelegateSettings(target: Target | null) {
     })),
     [rpc, ids, result],
   );
-  return { settings, error: saveError ?? error, update, refetch };
+  // A refresh can finish during selection checks, before React renders it.
+  const isCurrent = () => result.getSnapshot() === snapshot && error === null && saveError === null;
+  return { settings, error: saveError ?? error, update, refetch, isCurrent };
 }

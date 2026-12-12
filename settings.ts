@@ -334,9 +334,8 @@ export function delegationInstructions(
 }
 
 /**
- * The text after `/delegate` for a run: only the values that differ from the
- * resolved settings, plus any explicit clearing of inherited reasoning,
- * as `key=value`, followed by the task text if any.
+ * Send complete picker selections and other changed values as `key=value`,
+ * followed by the task text if any.
  */
 export function buildDelegateArguments(
   resolved: DelegateSettings,
@@ -344,17 +343,16 @@ export function buildDelegateArguments(
   task: string,
 ): string {
   const parts: string[] = [];
-  // An empty saved profile inherits the supervisor's reasoning. An explicit
-  // model without a selector must clear that default even though both stored
-  // and selected reasoning strings are empty.
-  const clearsInherited = (key: SettingKey) => Object.values(PROFILE_KEYS).some(
-    ({ provider, model, reasoning }) => key === reasoning &&
-      !resolved[provider] && !resolved[model] && !resolved[reasoning] &&
-      (run[provider] || run[model]) && run[reasoning] === "",
-  );
+  // The picker supplies all three keys, including empty values. Saved
+  // settings may change before the supervisor starts the child.
+  const selected = new Set<SettingKey>();
+  for (const profile of Object.values(PROFILE_KEYS)) {
+    const keys = Object.values(profile);
+    if (keys.every(key => run[key] !== undefined)) keys.forEach(key => selected.add(key));
+  }
   for (const key of SETTING_KEYS) {
     const value = run[key];
-    if (value !== undefined && (value !== resolved[key] || clearsInherited(key))) {
+    if (value !== undefined && (value !== resolved[key] || selected.has(key))) {
       const text = key === "trackerGuide" && typeof value === "string"
         ? quoteValue(value)
         : value === "" ? SAME_AS_THREAD : value;

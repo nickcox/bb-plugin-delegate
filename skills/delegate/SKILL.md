@@ -15,7 +15,7 @@ Run `bb delegate settings --json` from this thread before planning and again bef
 
 Use `bb delegate spawn` for every child, including independent review. It reads current settings and supervisor defaults and verifies the exact model and reasoning on the target machine. Never construct a raw spawn, merge profiles yourself or copy profile arguments from saved settings, earlier commands or summaries, even after compaction.
 
-By default pass no overrides. Only an explicit user request in conversation or a profile change in the run picker authorises `--override` for that role and run. Pass only the requested keys and a nonblank `--override-reason` explaining the source. Record the request in `task.md`. After compaction, check that record and keep applying the requested overrides to later children of that role within the same run, never to later runs. For example, for “delegate an investigation for me using Opus 5.5”, use these overrides only for that investigation:
+By default pass no overrides. Only an explicit user request in conversation or a profile selection in the run picker authorises `--override` for that role and run. For a conversation, pass only the requested keys. For a picker selection, forward all three supplied keys, including values that match saved settings. Give a nonblank `--override-reason` explaining the source. Record the request in `task.md`. After compaction, check that record and keep applying the requested overrides to later children of that role within the same run, never to later runs. For example, for “delegate an investigation for me using Opus 5.5”, use these overrides only for that investigation:
 
 ```sh
 bb delegate spawn --json --role investigate \

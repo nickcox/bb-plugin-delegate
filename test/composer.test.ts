@@ -72,6 +72,17 @@ test("a failed send restores the draft and retry sends one command with the orig
   assert.deepEqual(message.attachments, original.attachments);
 });
 
+test("a settings refresh failure before submit restores the draft", async () => {
+  const composer = fakeComposer(empty);
+  let current = true;
+  const pending = sendDelegate(composer, fileRequest, () => current);
+  current = false;
+  composer.isSubmittingBlocked = false;
+  await assert.rejects(pending, /failed to refresh/);
+  assert.deepEqual(composer.draft, empty);
+  assert.deepEqual(composer.sent, []);
+});
+
 test("rollback keeps newer attachments and does not replace newer text or mentions", async () => {
   for (const change of [{ attachments: [] }, { text: "new", mentions: [] }, { mentions: [] }]) {
     const composer = fakeComposer();

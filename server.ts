@@ -135,16 +135,22 @@ export default async function plugin(bb: BbPluginApi) {
   // and for each project are kept in memory and updated on every change.
   let globalOverrides = readOverrides(await bb.storage.kv.get(GLOBAL_KEY));
   const globalValues = () => ({ ...DEFAULT_SETTINGS, ...globalOverrides });
-  const writes = new Map<string, Promise<void>>();
+  const writes = new Map<string, Promise<unknown>>();
 
-  async function serialise(key: string, save: () => Promise<void>) {
-    const write = (writes.get(key) ?? Promise.resolve()).then(save);
-    const tail = write.catch(() => {});
-    writes.set(key, tail);
+  // Lookups may finish out of order. Wait for the previous write even if
+  // this lookup fails, so later saves cannot overtake it.
+  async function serialise<T>(key: string, lookup: () => Promise<T>, save: (target: T) => Promise<void>) {
+    const target = Promise.resolve().then(lookup);
+    const write = Promise.allSettled([writes.get(key), target]).then(async ([, result]) => {
+      if (result.status === "rejected") throw result.reason;
+      await save(result.value);
+      return result.value;
+    });
+    writes.set(key, write);
     try {
-      await write;
+      return await write;
     } finally {
-      if (writes.get(key) === tail) writes.delete(key);
+      if (writes.get(key) === write) writes.delete(key);
     }
   }
   const projectCache = new Map<string, Overrides>();
@@ -347,35 +353,36 @@ export default async function plugin(bb: BbPluginApi) {
     target: Target,
     level: Level,
     change: { set: Overrides; unset: readonly SettingKey[] },
+    providerToCheck?: string,
   ): Promise<SettingsView> {
-    const resolvedTarget = await resolveTarget(target);
-    const { threadId, projectId } = resolvedTarget;
-    if (level === "global") {
-      await serialise(GLOBAL_KEY, async () => {
+    async function lookup() {
+      if (providerToCheck) await checkProvider(providerToCheck);
+      return resolveTarget(target);
+    }
+    // A project can be named directly or inferred from any of its threads.
+    const queue = level === "thread" ? `thread:${target.threadId}` : level;
+    const resolvedTarget = await serialise(queue, lookup, async ({ threadId, projectId }) => {
+      if (level === "global") {
         const next = applyOverrides(globalOverrides, change);
         if (Object.keys(next).length === 0) await bb.storage.kv.delete(GLOBAL_KEY);
         else await bb.storage.kv.set(GLOBAL_KEY, next);
         globalOverrides = next;
-      });
-    } else if (level === "project") {
-      if (projectId === null) throw new Error("No project to change.");
-      const key = PROJECT_KEY_PREFIX + projectId;
-      await serialise(key, async () => {
+      } else if (level === "project") {
+        if (projectId === null) throw new Error("No project to change.");
+        const key = PROJECT_KEY_PREFIX + projectId;
         const next = applyOverrides(await readProject(projectId), change);
         if (Object.keys(next).length === 0) await bb.storage.kv.delete(key);
         else await bb.storage.kv.set(key, next);
         projectCache.set(projectId, next);
-      });
-    } else {
-      if (threadId === null) throw new Error("No thread to change.");
-      await serialise(`thread:${threadId}`, async () => {
+      } else {
+        if (threadId === null) throw new Error("No thread to change.");
         const next = applyOverrides(await readThread(threadId), change);
         await bb.sdk.threads.updatePluginMetadata({
           threadId,
           set: { [THREAD_METADATA_KEY]: next },
         });
-      });
-    }
+      }
+    });
     try {
       bb.realtime.publish(SETTINGS_CHANGED, { level });
       return await view(resolvedTarget);
@@ -703,17 +710,10 @@ export default async function plugin(bb: BbPluginApi) {
             const target = cliTarget(options, ctx);
             requireLevelTarget(options.level, target);
             const provider = parsed.value[key];
-            if (
-              typeof provider === "string" && provider !== "" &&
-              PROFILE_ROLES.some((role) => PROFILE_KEYS[role].provider === key)
-            ) {
-              await checkProvider(provider);
-            }
+            const providerToCheck = typeof provider === "string" &&
+              PROFILE_ROLES.some((role) => PROFILE_KEYS[role].provider === key) ? provider : undefined;
             return reply(
-              await update(target, options.level, {
-                set: parsed.value,
-                unset: [],
-              }),
+              await update(target, options.level, { set: parsed.value, unset: [] }, providerToCheck),
               options.json,
               options.level,
             );
