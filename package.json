@@ -1,6 +1,19 @@
 {
   "name": "bb-plugin-delegate",
-  "version": "0.2.1",
+  "version": "0.3.0",
+  "keywords": [
+    "task-delegation",
+    "multi-agent",
+    "code-review",
+    "code-investigation",
+    "git-worktrees",
+    "bb-tasks",
+    "taskmd"
+  ],
+  "bbMarketplace": {
+    "category": "tasks-and-workflows",
+    "secondaryCategories": ["code-and-reviews"]
+  },
   "type": "module",
   "engines": {
     "bb": ">=0.50",
@@ -8,7 +21,7 @@
   },
   "bb": {
     "name": "Delegate",
-    "description": "Hand a coding task to an implementer thread in its own worktree, review its work and send it back for fixes, with saved settings for each project and thread and a Delegate button in the composer.",
+    "description": "Hand off a coding task for a supervised investigation or a reviewed code change on a separate Git branch.",
     "branding": {
       "icon": "./icons/delegate.svg",
       "experimental_icons": {
@@ -53,7 +66,7 @@
     "tailwind-merge": "^3.7.0",
     "vaul": "^1.1.2"
   },
-  "description": "Supervise delegated coding tasks in bb: a /delegate skill, saved settings per project and thread, and a Delegate button in the composer.",
+  "description": "Hand off a coding task for a supervised investigation or a reviewed code change on a separate Git branch.",
   "private": true,
   "license": "MIT",
   "scripts": {

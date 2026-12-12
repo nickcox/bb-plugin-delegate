@@ -1,25 +1,21 @@
-Hand a question or a code change to a child thread. Your current thread supervises the work and gives you an answer or a reviewed Git branch. Investigators are instructed not to change the project. This isn’t a read-only sandbox.
+Keep the discussion in your current thread while a child thread does the work. Your current thread acts as supervisor: it briefs the child, checks the result and asks follow-up questions or requests fixes so you don’t have to pass messages between threads.
 
-## What you get
+## Try it
 
-- A `/delegate` skill that covers planning, briefing, review, a capped number of fix passes, stop conditions, landing and the final report.
-- `/catch-up` recaps work since your last message. It asks about outstanding decisions one at a time. It’s available in top-level threads that aren’t forks.
-- Save a provider, model and reasoning level for each role: implementer, investigator and reviewer. Set the fix limit and what happens to accepted work. Save settings for all projects, one project or one thread.
-- A Delegate button and `+` menu row in the composer open a dialog to change settings for one run. With a text draft, the send menu can delegate with saved settings. The dialog can use your draft, agreed next steps in an existing conversation, a Markdown file or a tracker task. With another source, your draft becomes extra instructions.
-- A Delegate row beside each thread showing the settings that apply, with a dialog to change the thread or project values.
-- The same form under **Settings for all projects** on the Delegate settings page, with **Delegation**, **Models**, **Review and results**, and **Planning and tasks**. Less commonly changed options are under **More settings**. In a model picker, **Use supervisor's model** clears the profile so it uses the settings of the thread running `/delegate`. Reset on the settings page restores the defaults. Project overrides are listed below the form.
-- Profile warnings for saved settings. Independent review uses a separate thread with the review profile, even if the model is the same.
+In a new top-level thread, choose **Delegate** in the composer or send a request like this:
 
-The delegation policy gives the agent instructions, not enforced permissions. Even with `strict`, you can explicitly ask the agent to do the work itself.
+`/delegate kind=investigate Which checks run in CI but not in the local test command? Cite the files.`
 
-## Task trackers
+Investigators report their findings. They’re instructed not to edit the project, but this isn’t a read-only sandbox.
 
-Delegate can read a task by ID, pick ready work with `task=next`, or pick ready work under a goal with `task=next:<goal-id>`. It supports bb Tasks and taskmd. Set `tracker` in the **Planning and tasks** section: `auto` checks for `.taskmd.yaml` in the workspace first. In a bb Git worktree it also checks the project checkout on that machine if the file is missing. It uses bb Tasks if neither has the file. Use `trackerUpdates` to allow or disallow updates. Browsing or selecting a suggestion doesn’t update tasks. Submitting a task allows bb Tasks updates by default, even for investigations, but leaves file-based trackers unchanged. The picker can’t override `trackerUpdates` for one run.
+To make a change, ask for it with `/delegate kind=implement`. The implementer commits in a separate Git worktree. The supervisor reviews the diff and runs checks. By default, you get a reviewed branch, not a merge.
 
-For another tracker, set `tracker=custom` and give `trackerGuide` the path to a Markdown adapter that describes the tracker commands. The [user guide](https://github.com/nickcox/bb-plugin-delegate/blob/main/docs/guide.md#custom-adapters) shows the required headings and an example.
+Choose a model for each role or use the supervisor’s model. Risky changes get an independent review by default. You can require one for every change. Use `/catch-up` to recap progress and answer outstanding questions.
 
-A [bb Tasks dispatch preset](https://github.com/nickcox/bb-plugin-delegate/blob/main/docs/guide.md#dispatch-a-bb-tasks-task-to-a-supervisor) can start a supervisor in the project default environment with your chosen provider, model, reasoning level and permission mode. Dispatch attaches the supervisor and can move the task to `in_progress` before Delegate runs. For read-only tracker access, use `/delegate tracker=bb-tasks task=DOC-12 trackerUpdates=off` directly.
+## Requirements and permissions
 
-## For agents
+You need bb 0.50 or later, a configured provider and a Git project with at least one commit and bb worktree support. Child threads use provider quota and normally inherit your thread’s permission mode. Opening pull requests requires an authenticated GitHub CLI.
 
-The skill reads policy with `bb delegate settings --json`. For each child, `bb delegate spawn` resolves the current role profile and checks the exact model on the target machine. A run picker selection overrides all three profile fields, even unchanged values. A conversational request overrides only the requested fields. Both require a reason. The supervisor asks if it cannot verify the profile. It changes saved settings with `bb delegate set` only when you ask.
+Tracker tasks are optional. By default, Delegate can update bb Tasks even during investigations, but only reads file-based trackers. It also supports custom adapters. For taskmd suggestions, install the native taskmd CLI on the workspace machine (macOS or Linux).
+
+See the [user guide](https://github.com/nickcox/bb-plugin-delegate/blob/main/docs/guide.md) for settings and examples.
