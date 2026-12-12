@@ -9,19 +9,21 @@ import {
   type DelegateSettings,
   type Overrides,
   type TaskKind,
+  type TaskSource,
 } from "./settings.ts";
 
-export function runFields(kind: TaskKind, review: DelegateSettings["review"]) {
+export function runFields(kind: TaskKind, review: DelegateSettings["review"], source?: TaskSource) {
   return [
     ...(kind === "investigate" ? [] : ["implement", "review", "land"] as const),
     ...(kind === "investigate" || review === "supervisor" ? [] : ["reviewer"] as const),
     ...(kind === "implement" ? [] : ["investigate"] as const),
     "passes", "split", "parallel",
+    ...(source === "task" ? ["tracker"] as const : []),
   ] as const;
 }
 
-export function runArguments(saved: DelegateSettings, run: Overrides, kind: TaskKind) {
-  const fields = runFields(kind, run.review ?? saved.review);
+export function runArguments(saved: DelegateSettings, run: Overrides, kind: TaskKind, source?: TaskSource) {
+  const fields = runFields(kind, run.review ?? saved.review, source);
   const keys = fields.flatMap((field) => {
     if (field === "implement" || field === "investigate" || field === "reviewer") {
       return Object.values(PROFILE_KEYS[field === "reviewer" ? "review" : field]);
@@ -75,7 +77,7 @@ export async function sendDelegate(composer: Composer, request: Omit<DelegateReq
   const waitForRender = composer.isEmpty && composer.isSubmittingBlocked && emptyBlock(composer);
   if (composer.isSubmittingBlocked && !waitForRender) throw blocked(composer);
   const projectId = composer.scope.kind === "new-thread" ? composer.scope.projectId : undefined;
-  const workspace = request.source === "file" ? fileScope(composer) : null;
+  const workspace = request.source === "file" || request.source === "task" ? fileScope(composer) : null;
   const draft = composer.draft;
   const problem = checkDelegateRequest({ ...request, draft: draft.text });
   if (problem) throw new Error(problem);

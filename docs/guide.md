@@ -42,6 +42,18 @@ With **Text in the composer**, the draft is the task. With another source, the d
 
 **Send as delegated task** in the send menu skips the dialog and uses saved settings. In an existing thread, a completely empty draft uses the agreed next steps. Attachments count as draft content, so an attachment-only draft needs task text. In a new thread the send menu always needs text. Wait for uploads to finish before sending. If you can’t send, see [troubleshooting](#troubleshooting).
 
+### Choose a tracker task
+
+Choose **Task tracker** as the task source. The **Task tracker** setting under **Planning and tasks** starts with your saved choice. Changing it here affects only this run.
+
+Focus **Task ID or selector** to list open bb Tasks. Type part of a key or title to filter the list. Click a row or highlight it with ↑/↓ and press Enter. Delegate sends only the key, for example `task=DOC-12`. Enter without a highlighted row keeps what you typed. You can always type an ID, `next` or `next:<goal-id>`, even when the list is unavailable.
+
+Delegate reads backlog, to-do, in-progress and in-review tasks from the one bb Tasks project linked to your bb project. To link a project, open one of its tasks in bb Tasks, choose **Dispatch target → Link a bb project** and select your bb project.
+
+Delegate loads up to four pages of 500 tasks and tells you if there are more. Filtering searches only the loaded tasks. Choose **Refresh** to reload them or **Retry** after an error. Listing tasks doesn’t change or reserve them.
+
+With automatic detection, Delegate checks for `.taskmd.yaml` in the current or reused workspace, including on remote hosts. Before a new workspace exists it checks the selected host’s project checkout, or the primary checkout by default. The new workspace may differ. For a custom or personal folder, start the thread first or choose **bb Tasks** explicitly to skip detection. Delegate doesn’t switch to bb Tasks if detection fails. For taskmd and custom trackers, enter the reference manually.
+
 ### Choose a Markdown task
 
 Choose **A Markdown file** and focus **Path**. Type part of a filename or folder path. Click or tap a result, or use ↑ and ↓ then Enter. For a filename with just one suggestion, Enter selects it. Escape closes the suggestions without closing Delegate.

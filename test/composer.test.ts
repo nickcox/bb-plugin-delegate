@@ -98,15 +98,24 @@ test("an empty composer waits for the host render before sending agreed steps, f
   }
 });
 
-test("switching new-thread environments during the empty-editor wait cancels a file send", async () => {
-  const environment = { type: "reuse" as const, environmentId: "a" };
-  const composer = { ...fakeComposer(empty), selection: { environment } };
-  const sending = sendDelegate(composer, fileRequest);
-  environment.environmentId = "b";
-  composer.isSubmittingBlocked = false;
-  await assert.rejects(sending, /workspace changed/);
-  assert.equal(composer.sent.length, 0);
-  assert.deepEqual(composer.draft, empty);
+test("switching new-thread environments during the empty-editor wait cancels a file or tracker send", async () => {
+  for (const source of ["file", "task"] as const) {
+    const environment = { type: "reuse" as const, environmentId: "a" };
+    const composer = { ...fakeComposer(empty), selection: { environment } };
+    const sending = sendDelegate(composer, { ...fileRequest, source });
+    environment.environmentId = "b";
+    composer.isSubmittingBlocked = false;
+    await assert.rejects(sending, /workspace changed/);
+    assert.equal(composer.sent.length, 0);
+    assert.deepEqual(composer.draft, empty);
+  }
+});
+
+test("the one-run tracker choice applies only to the task source", () => {
+  const run = { tracker: "bb-tasks" } as const;
+  assert.equal(runArguments(DEFAULT_SETTINGS, run, "investigate", "task"), "tracker=bb-tasks");
+  assert.equal(runArguments(DEFAULT_SETTINGS, run, "implement"), "");
+  assert.equal(runArguments({ ...DEFAULT_SETTINGS, ...run }, run, "auto", "task"), "");
 });
 
 test("the shared send path guards active turns before replacement and again before submit", async () => {

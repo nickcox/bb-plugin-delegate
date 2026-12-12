@@ -12,6 +12,7 @@ import {
   type BbPluginApi,
 } from "@get-bb/plugin-sdk";
 import { z } from "zod";
+import { discoverTasks, discoverySchema, discoveryInput } from "./task-discovery.ts";
 import {
   DEFAULT_SETTINGS,
   PROFILE_KEYS,
@@ -83,6 +84,10 @@ export type SettingsView = z.infer<typeof settingsViewSchema>;
 
 export const rpcContract = defineRpcContract({
   settings_get: { input: targetSchema, output: settingsViewSchema },
+  task_discover: {
+    input: discoveryInput,
+    output: discoverySchema,
+  },
   profile_pick: {
     input: targetSchema.extend({
       expectedEnvironmentId: z.string().nullable().optional(),
@@ -398,6 +403,22 @@ export default async function plugin(bb: BbPluginApi) {
 
   bb.rpc.register(rpcContract, {
     settings_get: async (target) => view(await resolveTarget(target)),
+    task_discover: async (input, context) => {
+      const { workspace, projectId } = input;
+      const threadId = workspace.kind === "thread" ? workspace.threadId : null;
+      const current = async () => {
+        if (workspace.kind === "thread") {
+          const thread = await bb.sdk.threads.get({ threadId: workspace.threadId, signal: context.experimental_signal });
+          if (thread.projectId !== projectId || thread.environmentId !== workspace.environmentId) return false;
+        }
+        if (input.override) return true;
+        const { values } = resolveSettings({
+          global: globalValues(), project: await readProject(projectId), thread: await readThread(threadId),
+        });
+        return values.tracker === input.tracker;
+      };
+      return discoverTasks(bb.sdk, input, context.experimental_signal, current);
+    },
     profile_pick: async ({ provider, model, reasoning, expectedEnvironmentId, ...target }) => {
       const { scope, environmentId } = await resolveTarget(target);
       if (expectedEnvironmentId !== undefined && expectedEnvironmentId !== environmentId) {

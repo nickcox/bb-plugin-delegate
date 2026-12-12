@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, use
 import { useComposer, useComposers, useSdk, type PluginComposerApi } from "@get-bb/plugin-sdk/app";
 import { fileScope, fileWorkspace, markdownPath, normalisePath, validateMarkdownFile } from "./markdown-files.ts";
 import { MarkdownPicker } from "./markdown-picker.tsx";
+import { TaskPicker, useTaskPicker } from "./task-picker.tsx";
 import {
   KIND_VALUES,
   TASK_SOURCES,
@@ -118,7 +119,7 @@ function RunDialog({ target }: { target: RunDialogTarget }) {
       <DialogContent className="max-h-[90vh] max-w-lg overflow-y-auto"
         onEscapeKeyDown={event => {
           // Radix sees Escape in the capture phase, before the combobox.
-          if (event.target instanceof Element && event.target.closest("[data-markdown-open]")) {
+          if (event.target instanceof Element && event.target.closest("[data-picker-open]")) {
             event.preventDefault();
           }
         }}>
@@ -150,21 +151,21 @@ function DelegateForm({ composer, onClose }: {
   const [run, setRun] = useState<Overrides>({});
   const [kind, setKind] = useState<TaskKind>("auto");
   const [source, setSource] = useState<TaskSource>(defaultSource(composer));
-  const [tracker, setTracker] = useState("");
   const sdk = useSdk();
   const scope = fileScope(composer);
   const environmentId = settings?.environmentId ?? null;
   const workspace = useMemo(() => fileWorkspace(composer, environmentId), [composer, scope, environmentId]);
   const [file, setFile] = useState({ workspace, path: "" });
   const fileInput = file.workspace === workspace ? file.path : "";
-  const reference = source === "file" ? normalisePath(fileInput) : tracker;
+  const task = useTaskPicker(settings, workspace, scope, run.tracker);
+  const reference = source === "file" ? normalisePath(fileInput) : task.value;
   const [instructions, setInstructions] = useState("");
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
   const checking = useRef<AbortController | null>(null);
   // Cancel before the next form can use an answer for the previous request.
   useLayoutEffect(() => () => checking.current?.abort(),
-    [workspace, source, fileInput, instructions, kind, run, settings, editing, composer.draft]);
+    [workspace, source, fileInput, task.value, instructions, kind, run, settings, editing, composer.draft]);
   if (settings === null || target === null) {
     return <LoadStatus error={error} retry={refetch} />;
   }
@@ -185,15 +186,16 @@ function DelegateForm({ composer, onClose }: {
     setSending(true);
     setSendError(null);
     try {
-      if (source === "file") {
+      if (source === "file" || source === "task") {
         const controller = new AbortController();
         checking.current = controller;
-        await validateMarkdownFile(sdk, workspace, reference, controller.signal);
+        if (source === "file") await validateMarkdownFile(sdk, workspace, reference, controller.signal);
+        else await task.checkSelection();
         if (controller.signal.aborted || fileScope(composer) !== scope) return;
         checking.current = null;
       }
       await sendDelegate(composer, {
-        settingsText: runArguments(settings.values, run, kind),
+        settingsText: runArguments(settings.values, run, kind, source),
         kind,
         source,
         reference,
@@ -240,13 +242,7 @@ function DelegateForm({ composer, onClose }: {
           </Field>
         ) : source === "task" ? (
           <Field label="Task ID or selector">
-            <input
-              aria-label="Task ID or selector"
-              className={cn(controlClass, "w-64 min-w-0 max-w-full")}
-              placeholder="DOC-12, next, or next:<goal-id>"
-              value={tracker}
-              onChange={(event) => setTracker(event.target.value)}
-            />
+            <TaskPicker key={task.key} picker={task} onEdit={() => setSendError(null)} />
           </Field>
         ) : null}
       </div>
@@ -274,8 +270,11 @@ function DelegateForm({ composer, onClose }: {
             review: savedIssue("review"),
           }}
           composerSelection={composer.selection}
-          runFields={runFields(kind, run.review ?? settings.values.review)}
-          onChange={(set) => setRun((current) => ({ ...current, ...set }))}
+          runFields={runFields(kind, run.review ?? settings.values.review, source)}
+          onChange={set => {
+            if (set.tracker !== undefined) setSendError(null);
+            setRun(current => ({ ...current, ...set }));
+          }}
         />
       </div>
       {sendError === null ? null : (
