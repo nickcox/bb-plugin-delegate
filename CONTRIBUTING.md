@@ -1,0 +1,74 @@
+# Contributing to Delegate
+
+For ordinary use, [install from GitHub](README.md#install). To clone the private repository, you need GitHub access to it and Git authentication over HTTPS on your development machine. Use bb 0.50 or later with the `bb` CLI. We recommend Node.js 24 with npm for development.
+
+## Build and test
+
+```sh
+git clone https://github.com/nickcox/bb-plugin-delegate.git
+cd bb-plugin-delegate
+npm ci
+npm run typecheck
+npm test
+bb plugin build
+git diff --check
+```
+
+`npm ci` installs the locked dependencies. The tests use `node:test` and a fake bb host. `bb plugin build` writes the server and app bundles to `dist/`. A successful build doesn’t verify the rendered UI. Follow the [offline regression checklist](REGRESSION.md) for the CLI, skills and composer. Those checks don’t require a live install.
+
+## Try a local build
+
+To load this checkout in bb, run this from the repository root:
+
+```sh
+bb plugin install .
+```
+
+After changes, rebuild and reload the local plugin:
+
+```sh
+bb plugin build
+bb plugin reload delegate
+```
+
+## Project structure
+
+| Files | Responsibility |
+| --- | --- |
+| [package.json](package.json) | Plugin metadata, entry points, skill directory, SDK pin and scripts |
+| [settings.ts](settings.ts) | Shared defaults, validation, precedence, profiles, policy instructions and request text |
+| [server.ts](server.ts) | Storage, model checks, RPC methods, CLI commands and instructions for top-level threads |
+| [app.tsx](app.tsx) | Registration of the settings page, thread context row, overlays and composer controls |
+| [settings-surfaces.tsx](settings-surfaces.tsx), [run-dialog.tsx](run-dialog.tsx) | Saved settings and one-run composer dialog respectively |
+| [fields.tsx](fields.tsx), [use-delegate-settings.ts](use-delegate-settings.ts), [latest-result.ts](latest-result.ts) | Shared fields, RPC updates and handling of overlapping requests |
+| [composer.ts](composer.ts) | Task source, applicable fields, draft handling and submission checks |
+| [delegate](skills/delegate/SKILL.md), [tracker adapters](skills/delegate/trackers/), [catch-up](skills/catch-up/SKILL.md) | Instructions for the supervisor, tracker operations and recovery after interruptions |
+| [test/](test/) | Settings, composer and fake-host server tests |
+
+Keep the [user guide](docs/guide.md) and [bb listing](PLUGIN_OVERVIEW.md) consistent with the commands and settings.
+
+## Storage
+
+| Level | Where bb stores the values |
+| --- | --- |
+| All projects | Plugin key-value storage under `global` |
+| One project | Plugin key-value storage under `project:<project-id>` |
+| One thread | Thread plugin metadata in the `delegate` namespace under `settings` |
+
+The supervisor keeps its task records under `$BB_THREAD_STORAGE/delegate/<task>/`. These files are separate from saved settings and tracker data.
+
+## SDK compatibility
+
+bb bundles the plugin SDK. Delegate requires SDK 0.6.157 or later and pins 0.6.157 for development in [package.json](package.json). The context card row, app overlays and provider picker use experimental APIs that may change after a bb update.
+
+The composer API reports a block message but no reason code or upload count. [composer.ts](composer.ts) waits briefly only for bb’s two recognised empty-editor messages. Delegate can’t detect an upload independently if bb doesn’t report a block.
+
+Compare the pinned SDK with your local bb version:
+
+```sh
+bb --version
+npm ls @get-bb/plugin-sdk
+bb plugin types --check
+```
+
+`--check` reports a mismatch with a non-zero exit status and changes nothing. Inspect the pinned declarations and build before deciding whether to update. Running `bb plugin types` without `--check` changes the pin.

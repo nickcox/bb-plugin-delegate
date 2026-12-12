@@ -5,7 +5,7 @@ Use a clean worktree with locked dependencies. Do not install or reload the plug
 ## Offline checks
 
 1. Run `npm test`, `npm run typecheck`, `bb plugin build` and `git diff --check`. Record `bb --version` and `npm ls @get-bb/plugin-sdk`. Run `bb plugin types --check` to report any SDK pin mismatch. It exits non-zero on a mismatch and does not change the pin. A successful build does not verify other bb versions or the rendered UI.
-2. Run `node --test test/server.test.ts` for fake-host CLI and RPC checks. The test `picker clears stale reasoning and one-run arguments survive CLI resolution for all roles` overrides an invalid saved reviewer for one run and checks the saved settings are unchanged. `picker permits blank reasoning only for known empty choices` covers unknown discovery. Compare the README CLI examples with the registered options.
+2. Run `node --test test/server.test.ts` for fake-host CLI and RPC checks. The test `picker clears stale reasoning and one-run arguments survive CLI resolution for all roles` overrides an invalid saved reviewer for one run and checks the saved settings are unchanged. `picker permits blank reasoning only for known empty choices` covers unknown discovery. Compare the [CLI examples](docs/guide.md#cli) with the registered options.
 3. Compare the skill examples with `bb provider models --help` and `bb thread spawn --help`. Check the selected model, machine, project, parent and environment flags. Omit the reasoning flag only for confirmed empty choices.
 
 ## Walk through the skills using sample records
