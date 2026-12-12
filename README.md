@@ -87,3 +87,7 @@ Open **Settings → Installed plugins → Delegate** for all projects. Use the *
 To enable [automatic delegation](docs/guide.md#automatic-delegation), set `delegation` to `prefer` or `strict`.
 
 See the [user guide](docs/guide.md) for task sources, stop conditions, tracker permissions and all settings. For local development, see [Contributing](CONTRIBUTING.md).
+
+## Licence
+
+Delegate is available under the [MIT licence](LICENSE). See [third-party notices](THIRD_PARTY_NOTICES.md) for the UI components and helpers.

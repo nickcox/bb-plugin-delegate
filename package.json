@@ -55,6 +55,7 @@
   },
   "description": "Supervise delegated coding tasks in bb: a /delegate skill, saved settings per project and thread, and a Delegate button in the composer.",
   "private": true,
+  "license": "MIT",
   "scripts": {
     "test": "node --test 'test/*.test.ts'",
     "typecheck": "tsc --noEmit -p ."
