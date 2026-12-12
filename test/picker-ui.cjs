@@ -42,7 +42,7 @@ test("Markdown and task pickers in the run dialog", async t => {
   global.composer = {
     scope: { kind: "thread", threadId: "t" }, key: "c", selection: null, text: "draft", isEmpty: false,
     draft: { text: "draft", mentions: [], attachments: [] },
-    replace(next) { this.draft = { ...this.draft, ...next }; },
+    replace(next) { this.draft = { ...this.draft, ...(typeof next === "function" ? next(this.draft) : next) }; },
     async submit() { sent.push(this.draft.text); },
   };
   global.rpc = { call: async () => ({
@@ -488,4 +488,35 @@ test("Markdown and task pickers in the run dialog", async t => {
   assert.match(sent.at(-1), /provider=pi model=test-model reasoning=high task=plan.md/);
   assert.equal(loads, 3);
   assert.equal(picks, 1);
+
+  await waitFor(() => assert.equal(screen.queryByRole("dialog"), null));
+  const empty = { text: "", mentions: [], attachments: [] };
+  const beforeConversation = sent.length;
+  const composer = global.composer = {
+    ...global.composer, draft: empty, submittingBlockedReason: "Type a message first.",
+    get text() { return this.draft.text; },
+    get isEmpty() { return !this.text; },
+  };
+  for (const action of ["Cancel", "Escape", "replace", "submit"]) {
+    composer.isSubmittingBlocked = true;
+    openRunDialog(composer);
+    assert.equal((await screen.findByLabelText("Task")).value, "conversation");
+    await send();
+    assert.match(composer.draft.text, /^\/delegate .*task=conversation/);
+    // Render the plugin's own draft change before the editor becomes ready.
+    require("react-dom").flushSync(() => root.render(require("react").createElement(RunDialogOverlay)));
+    assert.ok(disabled());
+    if (action === "Cancel") await user.click(screen.getByRole("button", { name: "Cancel" }));
+    if (action === "Escape") await user.keyboard("{Escape}");
+    if (action === "replace") openRunDialog(composer);
+    composer.isSubmittingBlocked = false;
+    if (action !== "submit") {
+      await waitFor(() => assert.deepEqual(composer.draft, empty));
+      assert.equal(sent.length, beforeConversation);
+    }
+    if (action === "replace") await user.click(screen.getByRole("button", { name: "Cancel" }));
+    await waitFor(() => assert.ok(!screen.queryByRole("dialog")));
+  }
+  assert.equal(sent.length, beforeConversation + 1);
+  assert.equal(sent.at(-1), composer.draft.text);
 });

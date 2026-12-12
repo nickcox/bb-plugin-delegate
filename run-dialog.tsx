@@ -53,10 +53,11 @@ export function targetForComposer(composer: PluginComposerApi): Target | null {
 
 // --- Composer button, dialog and menu rows ----------------------------------
 
-type RunDialogTarget = { composerKey: string };
+type RunDialogTarget = { composerKey: string; pending?: AbortController };
 let openRunDialogTarget: RunDialogTarget | null = null;
 const runDialogListeners = new Set<() => void>();
 function setRunDialogTarget(target: RunDialogTarget | null) {
+  openRunDialogTarget?.pending?.abort();
   openRunDialogTarget = target;
   for (const listener of runDialogListeners) listener();
 }
@@ -127,7 +128,7 @@ function RunDialog({ target }: { target: RunDialogTarget }) {
           <DialogTitle>Delegate</DialogTitle>
           <DialogDescription>Changes here apply to this run only.</DialogDescription>
         </DialogHeader>
-        <DelegateForm key={JSON.stringify(targetForComposer(composer))} composer={composer} onClose={close} />
+        <DelegateForm key={JSON.stringify(targetForComposer(composer))} dialog={target} composer={composer} onClose={close} />
       </DialogContent>
     </Dialog>
   );
@@ -141,7 +142,8 @@ function trackerProblem(tracker: Overrides["tracker"], guide: string) {
   return null;
 }
 
-function DelegateForm({ composer, onClose }: {
+function DelegateForm({ dialog, composer, onClose }: {
+  dialog: RunDialogTarget;
   composer: PluginComposerApi;
   onClose: () => void;
 }) {
@@ -171,7 +173,9 @@ function DelegateForm({ composer, onClose }: {
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
   const checking = useRef<AbortController | null>(null);
-  // Cancel before the next form can use an answer for the previous request.
+  useLayoutEffect(() => () => dialog.pending?.abort(), [dialog, composer]);
+  // Watch draft changes only during validation. sendDelegate replaces the draft
+  // itself and checks for subsequent edits while waiting for the editor.
   useLayoutEffect(() => () => checking.current?.abort(),
     [workspace, source, fileInput, task.value, task.selection, instructions, kind, run, settings, error, editing, composer.draft]);
   if (settings === null || target === null) {
@@ -193,12 +197,13 @@ function DelegateForm({ composer, onClose }: {
       : settings.profiles[role].issue;
 
   const send = async () => {
-    if (composer.isRunning || sending || problem || !isCurrent()) return;
+    if (composer.isRunning || sending || problem || !isCurrent() || openRunDialogTarget !== dialog) return;
+    const controller = new AbortController();
+    dialog.pending = controller;
     setSending(true);
     setSendError(null);
     try {
       if (source === "file" || source === "task") {
-        const controller = new AbortController();
         checking.current = controller;
         if (source === "file") await validateMarkdownFile(sdk, workspace, reference, controller.signal);
         else await task.checkSelection(controller.signal);
@@ -211,13 +216,14 @@ function DelegateForm({ composer, onClose }: {
         source,
         reference,
         instructions,
-      }, isCurrent);
-      onClose();
+      }, isCurrent, controller.signal);
+      if (!controller.signal.aborted) onClose();
     } catch (cause) {
-      if (!checking.current?.signal.aborted) {
+      if (!controller.signal.aborted) {
         setSendError(cause instanceof Error ? cause.message : String(cause));
       }
     } finally {
+      if (dialog.pending === controller) delete dialog.pending;
       checking.current = null;
       setSending(false);
     }

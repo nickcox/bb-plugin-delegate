@@ -81,7 +81,9 @@ export async function sendDelegate(
   composer: Composer,
   request: Omit<DelegateRequest, "draft">,
   settingsCurrent = () => true,
+  signal?: AbortSignal,
 ) {
+  signal?.throwIfAborted();
   if (composer.isRunning) throw new Error("Wait for the current turn to finish.");
   if (composer.isSubmitting || sending.has(composer.key)) {
     throw new Error("A message is already being sent.");
@@ -117,6 +119,7 @@ export async function sendDelegate(
       // stays blocked until bb renders. Never hand a blocked draft to submit:
       // it can wait for uploads without letting us recheck the project or draft.
       for (let i = 0; ; i++) {
+        signal?.throwIfAborted();
         if (composer.scope.kind === "new-thread" && composer.scope.projectId !== projectId) {
           throw new Error("The selected project changed before sending.");
         }
@@ -134,6 +137,7 @@ export async function sendDelegate(
         await new Promise((resolve) => setTimeout(resolve, 16));
       }
       if (!settingsCurrent()) throw new Error("Settings changed or failed to refresh. Check them before sending again.");
+      signal?.throwIfAborted();
       await composer.submit({ experimental_mode: "queue-if-active" });
     } catch (cause) {
       composer.replace((current) => matches(current, attempted)

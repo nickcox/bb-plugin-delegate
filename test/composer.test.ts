@@ -72,6 +72,47 @@ test("a failed send restores the draft and retry sends one command with the orig
   assert.deepEqual(message.attachments, original.attachments);
 });
 
+test("cancelling the editor wait restores the draft and releases the send lock for retry", async () => {
+  for (const source of ["conversation", "file", "task"] as const) {
+    const composer = fakeComposer(empty);
+    const controller = new AbortController();
+    const run = { ...fileRequest, source };
+    const pending = sendDelegate(composer, run, undefined, controller.signal);
+    assert.match(composer.draft.text, /^\/delegate/);
+    controller.abort();
+    composer.isSubmittingBlocked = false;
+    await assert.rejects(pending, { name: "AbortError" });
+    assert.deepEqual(composer.draft, empty);
+    assert.deepEqual(composer.sent, []);
+    await sendDelegate(composer, run);
+    assert.equal(composer.sent.length, 1);
+  }
+});
+
+test("cancellation keeps edits, changed mentions and new attachments", async () => {
+  for (const change of [{ text: "new", mentions: [] }, { mentions: [] }, { attachments: original.attachments }]) {
+    const composer = fakeComposer(empty);
+    const controller = new AbortController();
+    const pending = sendDelegate(composer, fileRequest, undefined, controller.signal);
+    const edited = { ...composer.draft, ...change };
+    composer.draft = edited;
+    controller.abort();
+    await assert.rejects(pending, { name: "AbortError" });
+    assert.deepEqual(composer.draft, change.attachments ? { ...empty, ...change } : edited);
+    assert.deepEqual(composer.sent, []);
+  }
+});
+
+test("dismissal after submit starts cannot cancel a successful send", async () => {
+  const composer = fakeComposer();
+  const controller = new AbortController();
+  const pending = sendDelegate(composer, request, undefined, controller.signal);
+  assert.equal(composer.sent.length, 1);
+  controller.abort();
+  await pending;
+  assert.deepEqual(composer.draft, empty);
+});
+
 test("a settings refresh failure before submit restores the draft", async () => {
   const composer = fakeComposer(empty);
   let current = true;
