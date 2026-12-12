@@ -20,7 +20,7 @@ const fileRequest = { ...request, source: "file", reference: "plan.md" } as cons
 function fakeComposer(draft = original) {
   const sent: PluginComposerApi["draft"][] = [];
   return {
-    key: "c", draft, sent, scope: { kind: "new-thread" as const, projectId: "p" },
+    key: "c", draft, sent, selection: null, scope: { kind: "new-thread" as const, projectId: "p" },
     isRunning: false, isSubmitting: false, isSubmittingBlocked: !draft.text,
     submittingBlockedReason: draft.text ? null : "Type a message first.",
     get isEmpty() { return !this.draft.text && !this.draft.attachments.length; },
@@ -96,6 +96,17 @@ test("an empty composer waits for the host render before sending agreed steps, f
     await sending;
     assert.match(composer.sent[0].text, /^\/delegate task=(conversation|ref)/);
   }
+});
+
+test("switching new-thread environments during the empty-editor wait cancels a file send", async () => {
+  const environment = { type: "reuse" as const, environmentId: "a" };
+  const composer = { ...fakeComposer(empty), selection: { environment } };
+  const sending = sendDelegate(composer, fileRequest);
+  environment.environmentId = "b";
+  composer.isSubmittingBlocked = false;
+  await assert.rejects(sending, /workspace changed/);
+  assert.equal(composer.sent.length, 0);
+  assert.deepEqual(composer.draft, empty);
 });
 
 test("the shared send path guards active turns before replacement and again before submit", async () => {

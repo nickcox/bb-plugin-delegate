@@ -1,3 +1,4 @@
+import { fileScope } from "./markdown-files.ts";
 import type { PluginComposerApi } from "@get-bb/plugin-sdk/app";
 import {
   PROFILE_KEYS,
@@ -31,7 +32,7 @@ export function runArguments(saved: DelegateSettings, run: Overrides, kind: Task
 }
 
 type Composer = Pick<PluginComposerApi,
-  "key" | "scope" | "draft" | "replace" | "submit" | "isRunning" | "isSubmitting" |
+  "key" | "scope" | "selection" | "draft" | "replace" | "submit" | "isRunning" | "isSubmitting" |
   "isEmpty" | "isSubmittingBlocked" | "submittingBlockedReason"
 >;
 type Draft = Pick<Composer["draft"], "text" | "mentions">;
@@ -74,6 +75,7 @@ export async function sendDelegate(composer: Composer, request: Omit<DelegateReq
   const waitForRender = composer.isEmpty && composer.isSubmittingBlocked && emptyBlock(composer);
   if (composer.isSubmittingBlocked && !waitForRender) throw blocked(composer);
   const projectId = composer.scope.kind === "new-thread" ? composer.scope.projectId : undefined;
+  const workspace = request.source === "file" ? fileScope(composer) : null;
   const draft = composer.draft;
   const problem = checkDelegateRequest({ ...request, draft: draft.text });
   if (problem) throw new Error(problem);
@@ -103,6 +105,9 @@ export async function sendDelegate(composer: Composer, request: Omit<DelegateReq
       for (let i = 0; ; i++) {
         if (composer.scope.kind === "new-thread" && composer.scope.projectId !== projectId) {
           throw new Error("The selected project changed before sending.");
+        }
+        if (workspace !== null && workspace !== fileScope(composer)) {
+          throw new Error("The selected workspace changed before sending.");
         }
         const current = composer.draft;
         if (!matches(current, attempted) || !sameEntries(current.attachments, draft.attachments)) {

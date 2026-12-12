@@ -42,6 +42,21 @@ With **Text in the composer**, the draft is the task. With another source, the d
 
 **Send as delegated task** in the send menu skips the dialog and uses saved settings. In an existing thread, a completely empty draft uses the agreed next steps. Attachments count as draft content, so an attachment-only draft needs task text. In a new thread the send menu always needs text. Wait for uploads to finish before sending. If you can’t send, see [troubleshooting](#troubleshooting).
 
+### Choose a Markdown task
+
+Choose **A Markdown file** and focus **Path**. Type part of a filename or folder path. Click or tap a result, or use ↑ and ↓ then Enter. For a filename with just one suggestion, Enter selects it. Escape closes the suggestions without closing Delegate.
+
+You can also paste a path relative to the main workspace folder, such as `docs/Release plan.md`, `"./docs/Release plan.md"` or `docs/Release\ plan.md`. Use `/` between folders. Both `.md` and `.markdown` are supported. Extra project folders aren’t part of the search.
+
+If results are partial, type more of the path. Suggestions can be out of date and omit ignored files and symbolic links. For these files or paths longer than the 256-character search limit, paste the full relative path and choose **Delegate**.
+
+On send, Delegate asks bb to read that one file to check it’s accessible and inside the workspace. The check rejects missing files, links outside the workspace and files over bb’s read limit (25 MiB for Markdown in bb 0.51). Delegate discards the contents and sends only the relative path, for example `task="docs/Release plan.md"`.
+
+If the workspace folder itself is a symbolic link, bb 0.51 can list its files but won’t verify them on send. Open the link’s target folder directly in bb and delegate from there.
+
+- **Existing thread:** Delegate searches the thread’s environment, including remote checkouts and worktrees. If the search fails, retry. If the thread has moved, reopen Delegate.
+- **New thread:** Delegate searches a selected existing environment. For a custom or personal folder, start the thread first. For a new worktree or provider workspace, Delegate searches the project checkout on the selected host when available, otherwise the project default. The picker tells you when it uses a project checkout. The new workspace may have different files. If that matters, start the thread first and choose the file there.
+
 ## Parallel work
 
 The supervisor states the source, tasks, acceptance criteria, checks and settings in its plan. It then continues unless it needs a decision. Each child gets a written brief because it can’t see the supervisor’s conversation.

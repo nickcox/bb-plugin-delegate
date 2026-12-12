@@ -1,5 +1,7 @@
-import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
-import { useComposer, useComposers, type PluginComposerApi } from "@get-bb/plugin-sdk/app";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useComposer, useComposers, useSdk, type PluginComposerApi } from "@get-bb/plugin-sdk/app";
+import { fileScope, fileWorkspace, markdownPath, normalisePath, validateMarkdownFile } from "./markdown-files.ts";
+import { MarkdownPicker } from "./markdown-picker.tsx";
 import {
   KIND_VALUES,
   TASK_SOURCES,
@@ -113,7 +115,13 @@ function RunDialog({ target }: { target: RunDialogTarget }) {
   if (composer === undefined) return null;
   return (
     <Dialog open onOpenChange={(open) => { if (!open) close(); }}>
-      <DialogContent className="max-h-[90vh] max-w-lg overflow-y-auto">
+      <DialogContent className="max-h-[90vh] max-w-lg overflow-y-auto"
+        onEscapeKeyDown={event => {
+          // Radix sees Escape in the capture phase, before the combobox.
+          if (event.target instanceof Element && event.target.closest("[data-markdown-open]")) {
+            event.preventDefault();
+          }
+        }}>
         <DialogHeader>
           <DialogTitle>Delegate</DialogTitle>
           <DialogDescription>Changes here apply to this run only.</DialogDescription>
@@ -142,18 +150,30 @@ function DelegateForm({ composer, onClose }: {
   const [run, setRun] = useState<Overrides>({});
   const [kind, setKind] = useState<TaskKind>("auto");
   const [source, setSource] = useState<TaskSource>(defaultSource(composer));
-  const [reference, setReference] = useState("");
+  const [tracker, setTracker] = useState("");
+  const sdk = useSdk();
+  const scope = fileScope(composer);
+  const environmentId = settings?.environmentId ?? null;
+  const workspace = useMemo(() => fileWorkspace(composer, environmentId), [composer, scope, environmentId]);
+  const [file, setFile] = useState({ workspace, path: "" });
+  const fileInput = file.workspace === workspace ? file.path : "";
+  const reference = source === "file" ? normalisePath(fileInput) : tracker;
   const [instructions, setInstructions] = useState("");
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
+  const checking = useRef<AbortController | null>(null);
+  // Cancel before the next form can use an answer for the previous request.
+  useLayoutEffect(() => () => checking.current?.abort(),
+    [workspace, source, fileInput, instructions, kind, run, settings, editing, composer.draft]);
   if (settings === null || target === null) {
     return <LoadStatus error={error} retry={refetch} />;
   }
-  const problem = checkDelegateRequest({
+  const problem = source === "file" && "unavailable" in workspace ? workspace.hint : checkDelegateRequest({
     source,
     reference,
     draft: composer.text,
-  });
+  }) ?? (source === "file" && !markdownPath(reference)
+    ? "Choose a file or enter a workspace-relative .md or .markdown path." : null);
 
   const savedIssue = (role: ProfileRole) =>
     profileKeys(role).some((key) => run[key] !== undefined && run[key] !== settings.values[key])
@@ -161,10 +181,17 @@ function DelegateForm({ composer, onClose }: {
       : settings.profiles[role].issue;
 
   const send = async () => {
-    if (composer.isRunning) return;
+    if (composer.isRunning || sending || problem) return;
     setSending(true);
     setSendError(null);
     try {
+      if (source === "file") {
+        const controller = new AbortController();
+        checking.current = controller;
+        await validateMarkdownFile(sdk, workspace, reference, controller.signal);
+        if (controller.signal.aborted || fileScope(composer) !== scope) return;
+        checking.current = null;
+      }
       await sendDelegate(composer, {
         settingsText: runArguments(settings.values, run, kind),
         kind,
@@ -174,8 +201,11 @@ function DelegateForm({ composer, onClose }: {
       });
       onClose();
     } catch (cause) {
-      setSendError(cause instanceof Error ? cause.message : String(cause));
+      if (!checking.current?.signal.aborted) {
+        setSendError(cause instanceof Error ? cause.message : String(cause));
+      }
     } finally {
+      checking.current = null;
       setSending(false);
     }
   };
@@ -198,19 +228,24 @@ function DelegateForm({ composer, onClose }: {
             value={source}
             options={sources}
             labels={SOURCE_LABELS}
-            onChange={setSource}
+            onChange={next => { setSendError(null); setSource(next); }}
           />
         </Field>
-        {source === "file" || source === "task" ? (
-          <Field label={source === "file" ? "Path" : "Task ID or selector"}>
+        {source === "file" ? (
+          <Field label="Path">
+            {"unavailable" in workspace ? <span className="text-muted-foreground">Unavailable</span> : (
+              <MarkdownPicker key={`${scope}:${environmentId}`} workspace={workspace} value={fileInput}
+                onChange={path => { setSendError(null); setFile({ workspace, path }); }} />
+            )}
+          </Field>
+        ) : source === "task" ? (
+          <Field label="Task ID or selector">
             <input
-              aria-label={source === "file" ? "File path" : "Task ID or selector"}
+              aria-label="Task ID or selector"
               className={cn(controlClass, "w-64 min-w-0 max-w-full")}
-              placeholder={
-                source === "file" ? "docs/plan.md (in the workspace)" : "DOC-12, next, or next:<goal-id>"
-              }
-              value={reference}
-              onChange={(event) => setReference(event.target.value)}
+              placeholder="DOC-12, next, or next:<goal-id>"
+              value={tracker}
+              onChange={(event) => setTracker(event.target.value)}
             />
           </Field>
         ) : null}
@@ -244,7 +279,7 @@ function DelegateForm({ composer, onClose }: {
         />
       </div>
       {sendError === null ? null : (
-        <p role="alert" className="mt-2 text-sm text-destructive">
+        <p role="alert" className="mt-2 text-sm text-destructive [overflow-wrap:anywhere]">
           {sendError}
         </p>
       )}
@@ -269,7 +304,7 @@ function DelegateForm({ composer, onClose }: {
           onClick={() => void send()}
         >
           <Icon name={ICON} className="size-4" />
-          Delegate
+          {sending && source === "file" ? "Checking and sending…" : "Delegate"}
         </Button>
       </div>
     </div>
