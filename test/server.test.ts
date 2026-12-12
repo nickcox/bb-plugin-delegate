@@ -38,7 +38,8 @@ async function setUp() {
     agentSkillIds: ["delegate", "catch-up"],
     sdk: {
       providers: {
-        catalog: async () => providerIds.map((id) => ({ id })),
+        catalog: async () => providerIds.map((id) => ({ id, enabled: true, available: true })),
+        list: async () => providerIds.map((id) => ({ id, available: true })),
         models: async (args: { providerId?: string }) => providerModels(args),
       },
       threads: {
@@ -46,6 +47,7 @@ async function setUp() {
           makeThreadResponse({
             id: threadId,
             projectId: "proj_a",
+            environmentId: "env_a",
             providerId: "claude-code",
           }),
         defaultExecutionOptions: async () => ({
@@ -342,6 +344,219 @@ test("a catalogue refresh checks exact model names and ignores failed model disc
   assert.equal((await settingsFor(harness, {})).profiles.implement.issue, null);
 });
 
+test("concurrent catalogue reads use the thread environment or project, never another target", async (t) => {
+  const harness = await setUp();
+  t.after(() => harness.lifecycle.dispose());
+  const set = { provider: "pi", model: "workspace-model", reasoning: "high" };
+  await harness.behavior.callRpc("settings_update", { level: "global", set });
+  harness.inspection.sdk.stub("providers.models", async (args: {
+    providerId: string; environmentId?: string; projectId?: string;
+  }) => {
+    const response = providerModels(args);
+    if (args.providerId !== "pi") return response;
+    const available = args.environmentId === "env_a" && !args.projectId ||
+      args.projectId === "proj_b" && !args.environmentId;
+    return { ...response, models: available ? [{ model: set.model }] : [] };
+  });
+  const [thread, project, other, global] = await Promise.all([
+    settingsFor(harness, { threadId: "thr_1" }), settingsFor(harness, { projectId: "proj_a" }),
+    settingsFor(harness, { projectId: "proj_b" }), settingsFor(harness, {}),
+  ]);
+  assert.equal(thread.profiles.implement.issue, null);
+  assert.equal(thread.profileIssues.global.implement, null);
+  assert.equal(other.profiles.implement.issue, null);
+  assert.match(project.profiles.implement.issue ?? "", /isn't offered/);
+  assert.match(global.profiles.implement.issue ?? "", /isn't offered/);
+  harness.inspection.sdk.stub("threads.get", async () => makeThreadResponse({
+    id: "thr_2", projectId: "proj_b", environmentId: null, providerId: "claude-code",
+  }));
+  assert.equal((await settingsFor(harness, { threadId: "thr_2" })).profiles.implement.issue, null);
+});
+
+test("known unavailability differs from a failed catalogue lookup", async (t) => {
+  const harness = await setUp();
+  t.after(() => harness.lifecycle.dispose());
+  harness.inspection.sdk.stub("providers.models", async ({ providerId }: { providerId: string }) => {
+    if (providerId === "pi") return { ...providerModels({ providerId }), providers: [{ id: "pi", available: false }] };
+    if (providerId === "codex") return { ...providerModels({ providerId }), providers: [] };
+    throw new Error("offline");
+  });
+  harness.inspection.sdk.stub("providers.catalog", async () => [
+    { id: "codex", enabled: false }, { id: "claude-code", enabled: true, available: true },
+  ]);
+  const target = { threadId: "thr_1" };
+  const view = await harness.behavior.callRpc("settings_update", {
+    ...target, level: "thread", set: {
+      provider: "pi", model: modelIds.pi, reasoning: "medium",
+      reviewProvider: "codex", reviewModel: modelIds.codex, reviewReasoning: "high",
+    },
+  }) as SettingsView;
+  assert.match(view.profiles.implement.issue ?? "", /unavailable/);
+  assert.match(view.profiles.review.issue ?? "", /unavailable/);
+  assert.equal(view.profiles.investigate.issue, null);
+  harness.inspection.sdk.stub("providers.catalog", async () => { throw new Error("offline"); });
+  assert.equal((await settingsFor(harness, target)).profiles.review.issue, null);
+  for (const code of ["provider_unavailable", "missing_executable", "failed", "timeout"]) {
+    harness.inspection.sdk.stub("providers.models", async ({ providerId }: { providerId: string }) => ({
+      ...providerModels({ providerId }), modelLoadError: { providerId, code, detail: null },
+    }));
+    const issue = (await settingsFor(harness, target)).profiles.review.issue;
+    if (code === "failed" || code === "timeout") assert.equal(issue, null);
+    else assert.match(issue ?? "", /unavailable/);
+  }
+});
+
+test("fallback availability comes from the thread environment, not the default host", async (t) => {
+  const harness = await setUp();
+  t.after(() => harness.lifecycle.dispose());
+  const target = { threadId: "thr_1" };
+  harness.inspection.sdk.stub("providers.models", async ({ providerId }: { providerId: string }) => {
+    if (providerId === "codex") return { ...providerModels({ providerId }), providers: [] };
+    throw new Error("model discovery failed");
+  });
+  harness.inspection.sdk.stub("providers.catalog", async () => [
+    { id: "claude-code", enabled: true, available: false },
+    { id: "codex", enabled: true, available: true },
+  ]);
+  const scopes: string[] = [];
+  harness.inspection.sdk.stub("providers.list", async ({ environmentId }: { environmentId: string }) => {
+    scopes.push(environmentId);
+    return [{ id: "claude-code", available: true }, { id: "codex", available: false }];
+  });
+  const view = await harness.behavior.callRpc("settings_update", {
+    ...target, level: "project", set: {
+      provider: "claude-code", model: modelIds["claude-code"], reasoning: "high",
+      reviewProvider: "codex", reviewModel: modelIds.codex, reviewReasoning: "high",
+    },
+  }) as SettingsView;
+  assert.deepEqual(scopes, ["env_a", "env_a"]);
+  assert.equal(view.profiles.implement.issue, null);
+  assert.match(view.profiles.review.issue ?? "", /unavailable/);
+  const project = await settingsFor(harness, { projectId: "proj_a" });
+  assert.equal(project.profiles.implement.issue, null);
+  assert.equal(scopes.length, 2, "list cannot be scoped to a project alone");
+  harness.inspection.sdk.stub("providers.list", async () => { throw new Error("offline"); });
+  const failed = await settingsFor(harness, target);
+  assert.equal(failed.profiles.implement.issue, null);
+  assert.equal(failed.profiles.review.issue, null);
+  harness.inspection.sdk.stub("providers.list", async () => []);
+  assert.equal((await settingsFor(harness, target)).profiles.implement.issue, null);
+  harness.inspection.sdk.stub("providers.catalog", async () => []);
+  assert.match((await settingsFor(harness, target)).profiles.implement.issue ?? "", /Unknown provider/);
+});
+
+test("validate explicit and inherited reasoning against known model choices only", async (t) => {
+  const harness = await setUp();
+  t.after(() => harness.lifecycle.dispose());
+  harness.inspection.sdk.stub("providers.models", async ({ providerId }: { providerId: string }) => ({
+    ...providerModels({ providerId }), models: [], selectedOnlyModels: [{
+      model: modelIds[providerId], reasoningDiscovery: providerId === "pi" ? "unknown" : "known",
+      supportedReasoningEfforts: [{ reasoningEffort: "medium" }],
+    }],
+  }));
+  const view = await harness.behavior.callRpc("settings_update", {
+    threadId: "thr_1", level: "project", set: {
+      provider: "pi", model: modelIds.pi, reasoning: "high",
+      reviewProvider: "codex", reviewModel: modelIds.codex, reviewReasoning: "high",
+    },
+  }) as SettingsView;
+  assert.equal(view.profiles.implement.issue, null);
+  assert.match(view.profiles.review.issue ?? "", /Reasoning level "high"/);
+  assert.match(view.profiles.investigate.issue ?? "", /Reasoning level "high"/);
+  assert.equal(view.profiles.investigate.sameAsThread, true);
+  const incomplete = await harness.behavior.callRpc("settings_update", {
+    threadId: "thr_1", level: "project", unset: ["reviewReasoning"],
+  }) as SettingsView;
+  assert.match(incomplete.profiles.review.issue ?? "", /Choose a provider, model and reasoning/);
+});
+
+test("only a known empty reasoning list permits an omitted level and rejects an explicit one", async (t) => {
+  const harness = await setUp();
+  t.after(() => harness.lifecycle.dispose());
+  const target = { threadId: "thr_1" };
+  harness.inspection.sdk.stub("threads.defaultExecutionOptions", async () => ({
+    model: modelIds["claude-code"], reasoningLevel: "medium", permissionMode: "auto",
+    serviceTier: "default", source: "client/thread/start",
+  }));
+  let discovery = "known";
+  harness.inspection.sdk.stub("providers.models", async ({ providerId }: { providerId: string }) => {
+    if (discovery === "failed") throw new Error("offline");
+    return {
+      ...providerModels({ providerId }),
+      models: [modelIds[providerId], "other-model"].map((model) => ({
+        model, reasoningDiscovery: discovery, supportedReasoningEfforts: [], defaultReasoningEffort: "medium",
+      })),
+    };
+  });
+  const view = await harness.behavior.callRpc("settings_update", {
+    ...target, level: "project", set: {
+      provider: "pi", model: modelIds.pi,
+      reviewProvider: "codex", reviewModel: modelIds.codex, reviewReasoning: "high",
+    },
+  }) as SettingsView;
+  assert.equal(view.profiles.implement.issue, null);
+  assert.deepEqual(view.profiles.investigate, {
+    provider: "claude-code", model: modelIds["claude-code"], reasoning: "", sameAsThread: true, issue: null,
+  });
+  assert.match(view.profiles.review.issue ?? "", /no selectable reasoning levels/);
+  const result = await harness.behavior.runCli([
+    "settings", "--json", "--override", "reviewReasoning=same", "--override", "investigateReasoning=medium",
+  ], target);
+  assert.equal(result.exitCode, 0, result.stderr);
+  const effective = JSON.parse(result.stdout ?? "") as SettingsView;
+  assert.equal(effective.profiles.review.issue, null);
+  assert.equal(effective.profiles.review.reasoning, "");
+  assert.match(effective.profiles.investigate.issue ?? "", /no selectable reasoning levels/);
+  const partial = await harness.behavior.runCli([
+    "settings", "--json", "--override", "investigateModel=other-model",
+    "--override", "reviewProvider=same", "--override", "reviewModel=same", "--override", "reviewReasoning=same",
+  ], target);
+  assert.equal(partial.exitCode, 0, partial.stderr);
+  const profiles = (JSON.parse(partial.stdout ?? "") as SettingsView).profiles;
+  assert.deepEqual(profiles.review, view.profiles.investigate);
+  assert.deepEqual(profiles.investigate, {
+    provider: "claude-code", model: "other-model", reasoning: "", sameAsThread: false, issue: null,
+  });
+  for (discovery of ["unknown", "failed"]) {
+    const unchecked = await settingsFor(harness, target);
+    assert.match(unchecked.profiles.implement.issue ?? "", /Choose a provider/);
+    assert.equal(unchecked.profiles.investigate.reasoning, "medium");
+    assert.equal(unchecked.profiles.review.issue, null);
+  }
+});
+
+test("run-only CLI overrides check effective profiles without changing saved settings", async (t) => {
+  const harness = await setUp();
+  t.after(() => harness.lifecycle.dispose());
+  const target = { threadId: "thr_1" };
+  const saved = await harness.behavior.callRpc("settings_update", {
+    ...target, level: "thread", set: { provider: "codex", reviewModel: "missing" },
+  }) as SettingsView;
+  const before = harness.inspection.realtimeSignals.length;
+  const result = await harness.behavior.runCli([
+    "settings", "--json", "--override", `model=${modelIds.codex}`, "--override", "reasoning=medium",
+    "--override", "reviewProvider=same", "--override", "reviewModel=same", "--override", "reviewReasoning=same",
+    "--override", "investigateReasoning=medium",
+  ], target);
+  assert.equal(result.exitCode, 0, result.stderr);
+  const view = JSON.parse(result.stdout ?? "") as SettingsView;
+  assert.deepEqual(view.profiles.implement, {
+    provider: "codex", model: modelIds.codex, reasoning: "medium", issue: null, sameAsThread: false,
+  });
+  assert.deepEqual(view.profiles.review, saved.profiles.investigate);
+  assert.deepEqual(view.profiles.investigate, {
+    ...saved.profiles.investigate, reasoning: "medium", sameAsThread: false,
+  });
+  assert.ok(view.profileIssues.thread.implement);
+  assert.deepEqual(view.values, saved.values);
+  assert.deepEqual(await settingsFor(harness, target), saved);
+  assert.equal(harness.inspection.realtimeSignals.length, before);
+  const bad = await harness.behavior.runCli(["settings", "--json", "--override", "investigateModel=bad"], target);
+  assert.match(JSON.parse(bad.stdout ?? "").profiles.investigate.issue, /isn't offered/);
+  const invalid = await harness.behavior.runCli(["settings", "--json", "--override", "passes=3"], target);
+  assert.notEqual(invalid.exitCode, 0);
+});
+
 test("an unknown provider in saved settings is flagged", async (t) => {
   const harness = await setUp();
   t.after(() => harness.lifecycle.dispose());
@@ -414,7 +629,7 @@ test("top-level threads are asked to delegate; implementer threads and side chat
   await harness.lifecycle.dispose();
 });
 
-test("startup restores the global configure cache and refreshes saved providers", async (t) => {
+test("startup restores policy without fetching models until settings are read", async (t) => {
   const original = await setUp();
   await original.kv.set("global", {
     delegation: "strict",
@@ -422,27 +637,117 @@ test("startup restores the global configure cache and refreshes saved providers"
     model: "openai-codex/gpt-6.2-sol",
     reasoning: "medium",
   });
+  await original.kv.set("project:proj_a", { passes: 3 });
+  await original.kv.set("project:proj_b", { provider: "codex", model: modelIds.codex });
   const { harness } = await original.lifecycle.reload(plugin);
   t.after(() => harness.lifecycle.dispose());
-  assert.equal(harness.inspection.sdk.callsTo("providers.models").length, 1);
   const configured = await harness.behavior.resolveAgentConfiguration(context({}));
   assert.match(configured?.instructions ?? "", /strict/);
+  assert.equal(harness.inspection.sdk.callsTo("providers.models").length, 0);
+  const view = await settingsFor(harness, { projectId: "proj_a" });
+  assert.equal(view.values.passes, 3);
   assert.equal(harness.inspection.sdk.callsTo("providers.models").length, 1);
 });
 
-test("the delegation policy follows project and thread settings", async () => {
+test("configure restores distinct global, project and thread policies after startup", async (t) => {
+  const original = await setUp();
+  for (const [level, delegation] of [["global", "prefer"], ["project", "strict"], ["thread", "off"]]) {
+    await original.behavior.callRpc("settings_update", {
+      threadId: "thr_1", level, set: { delegation },
+    });
+  }
+  const { bb, harness } = await original.lifecycle.reload(plugin);
+  t.after(() => harness.lifecycle.dispose());
+  const configure = (options: Parameters<typeof context>[0]) =>
+    harness.behavior.resolveAgentConfiguration(context(options));
+  assert.match((await configure({ projectId: "proj_b" }))?.instructions ?? "", /prefer/);
+  assert.match((await configure({}))?.instructions ?? "", /strict/);
+  const pluginMetadata = await bb.sdk.threads.getPluginMetadata({ threadId: "thr_1" });
+  assert.ok(pluginMetadata);
+  assert.equal((await configure({ pluginMetadata }))?.instructions ?? null, null);
+});
+
+for (const level of ["global", "project", "thread"] as const) {
+  test(`overlapping ${level} patches preserve sets and unsets`, async (t) => {
+    const harness = await setUp();
+    t.after(() => harness.lifecycle.dispose());
+    const target = { threadId: "thr_1" };
+    const update = (patch: object) => harness.behavior.callRpc("settings_update", { ...target, level, ...patch });
+    await Promise.all([update({ set: { passes: 2 } }), update({ set: { land: "pr" } })]);
+    const first = await settingsFor(harness, target);
+    assert.equal(first.values.land, "pr");
+    assert.equal(first.values.passes, 2);
+    await Promise.all([update({ unset: ["land"] }), update({ set: { split: "off" } })]);
+    const next = await settingsFor(harness, target);
+    assert.equal(next.values.land, "none");
+    assert.equal(next.values.split, "off");
+    assert.equal(next.values.passes, 2);
+  });
+}
+
+test("a failed metadata write does not block the next queued update", async (t) => {
   const harness = await setUp();
-  let result = await harness.behavior.runCli(
-    ["set", "delegation", "off", "--level", "project"],
-    { projectId: "proj_a" },
+  t.after(() => harness.lifecycle.dispose());
+  let attempts = 0;
+  let saved: object | null = null;
+  harness.inspection.sdk.stub("threads.updatePluginMetadata", async ({ set }: { set: object }) => {
+    if (++attempts === 1) throw new Error("save failed");
+    saved = set;
+    return set;
+  });
+  const update = (passes: number) => harness.behavior.callRpc("settings_update", {
+    threadId: "thr_1", level: "thread", set: { passes },
+  });
+  await Promise.all([assert.rejects(update(2), /save failed/), update(3)]);
+  assert.deepEqual(saved, { settings: { passes: 3 } });
+});
+
+test("CLI and RPC reject conflicting IDs before reading or saving a project", async (t) => {
+  const harness = await setUp();
+  t.after(() => harness.lifecycle.dispose());
+  const target = { threadId: "thr_1", projectId: "proj_b" };
+  const message = /belongs to project proj_a, not proj_b/;
+  await assert.rejects(harness.behavior.callRpc("settings_get", target), message);
+  await assert.rejects(harness.behavior.callRpc("settings_update", {
+    ...target, level: "project", set: { passes: 3 },
+  }), message);
+  for (const command of [["settings"], ["set", "passes", "3", "--level", "project"]]) {
+    const result = await harness.behavior.runCli([...command, "--thread", "thr_1", "--project", "proj_b"], {});
+    assert.notEqual(result.exitCode, 0);
+    assert.match(result.stderr ?? "", message);
+  }
+  assert.equal(await harness.kv.get("project:proj_b"), undefined);
+  assert.equal(await harness.kv.get("project:proj_a"), undefined);
+  const result = await harness.behavior.runCli(
+    ["set", "passes", "3", "--level", "project", "--project", "proj_b"], { threadId: "thr_1" },
   );
   assert.equal(result.exitCode, 0, result.stderr);
-  const off = await harness.behavior.resolveAgentConfiguration(context({}));
-  assert.equal(off?.instructions ?? null, null);
+  assert.deepEqual(await harness.kv.get("project:proj_b"), { passes: 3 });
+});
 
-  const strict = await harness.behavior.resolveAgentConfiguration(
-    context({ pluginMetadata: { settings: { delegation: "strict" } } }),
-  );
-  assert.match(strict?.instructions ?? "", /strict/);
-  await harness.lifecycle.dispose();
+test("failed execution options leave saves successful but inherited profiles unresolved", async (t) => {
+  const harness = await setUp();
+  t.after(() => harness.lifecycle.dispose());
+  harness.inspection.sdk.stub("threads.defaultExecutionOptions", async () => { throw new Error("offline"); });
+  const target = { threadId: "thr_1" };
+  const view = await harness.behavior.callRpc("settings_update", {
+    ...target, level: "project", set: { passes: 3 },
+  }) as SettingsView;
+  assert.match(view.profiles.review.issue ?? "", /Could not resolve/);
+  const result = await harness.behavior.runCli(["set", "split", "off", "--level", "project"], target);
+  assert.equal(result.exitCode, 0, result.stderr);
+  assert.deepEqual(await harness.kv.get("project:proj_a"), { passes: 3, split: "off" });
+});
+
+test("a failed post-save metadata read reports that the change persisted", async (t) => {
+  const harness = await setUp();
+  t.after(() => harness.lifecycle.dispose());
+  harness.inspection.sdk.stub("threads.getPluginMetadata", async () => { throw new Error("offline"); });
+  const target = { threadId: "thr_1" };
+  await assert.rejects(harness.behavior.callRpc("settings_update", {
+    ...target, level: "global", set: { passes: 3 },
+  }), /Settings saved, but/);
+  const result = await harness.behavior.runCli(["unset", "passes", "--level", "global"], target);
+  assert.match(result.stderr ?? "", /Settings saved, but/);
+  assert.equal(await harness.kv.get("global"), undefined);
 });

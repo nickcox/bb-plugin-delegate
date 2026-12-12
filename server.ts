@@ -16,12 +16,13 @@ import {
   DEFAULT_SETTINGS,
   PROFILE_KEYS,
   delegationInstructions,
-  isSameAsThread,
+  resolveProfile,
   type ProfileRole,
   LEVEL_LABELS,
   SETTING_KEYS,
   SPLIT_VALUES,
   applyOverrides,
+  isProfileKey,
   isSettingKey,
   overridesSchema,
   parseSettingValue,
@@ -120,94 +121,107 @@ export default async function plugin(bb: BbPluginApi) {
   // and for each project are kept in memory and updated on every change.
   let globalOverrides = readOverrides(await bb.storage.kv.get(GLOBAL_KEY));
   const globalValues = () => ({ ...DEFAULT_SETTINGS, ...globalOverrides });
-  let globalWrite = Promise.resolve();
+  const writes = new Map<string, Promise<void>>();
+
+  async function serialise(key: string, save: () => Promise<void>) {
+    const write = (writes.get(key) ?? Promise.resolve()).then(save);
+    const tail = write.catch(() => {});
+    writes.set(key, tail);
+    try {
+      await write;
+    } finally {
+      if (writes.get(key) === tail) writes.delete(key);
+    }
+  }
   const projectCache = new Map<string, Overrides>();
 
   async function readProject(projectId: string | null): Promise<Overrides> {
     if (projectId === null) return {};
-    const overrides = readOverrides(
-      await bb.storage.kv.get(PROJECT_KEY_PREFIX + projectId),
-    );
-    projectCache.set(projectId, overrides);
-    return overrides;
+    return readOverrides(await bb.storage.kv.get(PROJECT_KEY_PREFIX + projectId));
   }
 
   for (const key of await bb.storage.kv.list(PROJECT_KEY_PREFIX)) {
-    await readProject(key.slice(PROJECT_KEY_PREFIX.length));
+    const id = key.slice(PROJECT_KEY_PREFIX.length);
+    projectCache.set(id, await readProject(id));
   }
 
-  type ModelCatalogue = Set<string> | "unknown" | null;
-  const modelCatalogues = new Map<string, ModelCatalogue>();
-  const modelRefreshes = new Map<string, Promise<void>>();
+  type Scope = { environmentId: string } | { projectId?: string };
+  type Models = Awaited<ReturnType<typeof bb.sdk.providers.models>>;
+  type ModelCatalogue = Models["models"] | "unknown" | "unavailable" | null;
+  const modelRefreshes = new Map<string, Promise<ModelCatalogue>>();
   const catalogueAbort = new AbortController();
   bb.onDispose(() => catalogueAbort.abort());
 
-  async function loadModels(providerId: string): Promise<ModelCatalogue> {
+  async function loadModels(providerId: string, scope: Scope): Promise<ModelCatalogue> {
     try {
       const { providers, models, selectedOnlyModels, modelLoadError } =
-        await bb.sdk.providers.models({ providerId, signal: catalogueAbort.signal });
+        await bb.sdk.providers.models({ ...scope, providerId, signal: catalogueAbort.signal });
+      if (modelLoadError?.providerId === providerId &&
+          ["missing_executable", "provider_unavailable"].includes(modelLoadError.code)) {
+        return "unavailable";
+      }
       const provider = providers.find(({ id }) => id === providerId);
-      if (provider === undefined) {
-        // A disabled provider may be absent from the model response but is
-        // still listed in the provider directory.
-        const directory = await bb.sdk.providers.catalog();
-        return directory.some(({ id }) => id === providerId) ? null : "unknown";
+      if (provider) {
+        if (provider.available === false) return "unavailable";
+        if (!modelLoadError) return [...models, ...selectedOnlyModels];
       }
-      if (!provider.available || modelLoadError !== null) return null;
-      return new Set([...models, ...selectedOnlyModels].map(({ model }) => model));
     } catch {
-      return null;
+      // A provider missing from this workspace may also reject model discovery.
     }
+    const directory = await bb.sdk.providers.catalog().catch(() => null);
+    const entry = directory?.find(({ id }) => id === providerId);
+    if (directory && !entry) return "unknown";
+    if (entry?.enabled === false) return "unavailable";
+    // The directory's availability is local to the default host. The SDK can
+    // route list() to an environment, but not to a project alone.
+    if ("environmentId" in scope) {
+      const providers = await bb.sdk.providers.list({ ...scope, signal: catalogueAbort.signal })
+        .catch(() => null);
+      const scoped = providers?.find(({ id }) => id === providerId);
+      return scoped?.available === false ? "unavailable" : null;
+    }
+    if (scope.projectId) return null;
+    return entry?.available === false ? "unavailable" : null;
   }
 
-  function refreshModels(settings: DelegateSettings[]) {
-    const providers = new Set(settings.flatMap((values) =>
-      PROFILE_ROLES.map((role) => values[PROFILE_KEYS[role].provider]),
-    ));
-    providers.delete("");
-    return Promise.all([...providers].map((providerId) => {
-      const pending = modelRefreshes.get(providerId);
-      if (pending !== undefined) return pending;
-      const refresh = loadModels(providerId).then((catalogue) => {
-        modelCatalogues.set(providerId, catalogue);
-        modelRefreshes.delete(providerId);
-      });
-      modelRefreshes.set(providerId, refresh);
-      return refresh;
-    }));
+  // Share only concurrent requests for the same workspace and provider.
+  function refreshModels(provider: string, scope: Scope) {
+    const key = JSON.stringify([scope, provider]);
+    const pending = modelRefreshes.get(key);
+    if (pending) return pending;
+    const refresh = loadModels(provider, scope).finally(() => modelRefreshes.delete(key));
+    modelRefreshes.set(key, refresh);
+    return refresh;
   }
 
-  // BB does not expose its model catalogue signal to server plugins. Refresh
-  // the saved providers at startup and on each settings read instead.
-  const initialGlobal = globalValues();
-  void refreshModels([
-    initialGlobal,
-    ...[...projectCache.values()].map((project) => ({ ...initialGlobal, ...project })),
-  ]);
-
-  function profileIssues(values: DelegateSettings): z.infer<typeof profileIssuesSchema> {
-    function issue(role: ProfileRole) {
-      if (isSameAsThread(values, role)) return null;
-      const keys = PROFILE_KEYS[role];
-      const provider = values[keys.provider];
-      const model = values[keys.model];
-      if (provider === "" || model === "" || values[keys.reasoning] === "") {
-        return "Choose a provider, model and reasoning level, or use the thread's own profile.";
-      }
-      const catalogue = modelCatalogues.get(provider);
-      if (catalogue === "unknown") {
-        return `Unknown provider "${provider}". Choose a provider from the picker.`;
-      }
-      if (catalogue && !catalogue.has(model)) {
-        return `"${model}" isn't offered by "${provider}". Choose a model from the picker.`;
-      }
-      return null;
+  async function checkProfile(resolved: ReturnType<typeof resolveProfile>, scope: Scope) {
+    const { inheritedReasoning, ...profile } = resolved;
+    const { provider, model, reasoning, sameAsThread } = profile;
+    const result = (issue: string | null) => ({ ...profile, issue });
+    const incomplete = sameAsThread
+      ? "Could not resolve the thread's own profile. Choose a provider, model and reasoning level."
+      : "Choose a provider, model and reasoning level, or use the thread's own profile.";
+    if (!provider || !model) return result(incomplete);
+    const catalogue = await refreshModels(provider, scope);
+    if (catalogue === null) return result(reasoning ? null : incomplete);
+    if (catalogue === "unknown") {
+      return result(`Unknown provider "${provider}". Choose a provider from the picker.`);
     }
-    return {
-      implement: issue("implement"),
-      investigate: issue("investigate"),
-      review: issue("review"),
-    };
+    if (catalogue === "unavailable") return result(`Provider "${provider}" is unavailable.`);
+    const match = catalogue.find((entry) => entry.model === model);
+    if (!match) return result(`"${model}" isn't offered by "${provider}". Choose a model from the picker.`);
+    const choices = match.supportedReasoningEfforts;
+    if (match.reasoningDiscovery === "known" && choices?.length === 0) {
+      // ACP supplies a default even when the model has no reasoning selector.
+      if (inheritedReasoning) return { ...profile, reasoning: "", issue: null };
+      return result(reasoning ? `"${model}" has no selectable reasoning levels. Clear the reasoning level.` : null);
+    }
+    if (!reasoning) return result(incomplete);
+    if (match.reasoningDiscovery !== "unknown" && choices?.length &&
+        !choices.some((choice) => choice.reasoningEffort === reasoning)) {
+      return result(`Reasoning level "${reasoning}" isn't offered by "${provider}" for "${model}".`);
+    }
+    return result(null);
   }
 
   async function readThread(threadId: string | null): Promise<Overrides> {
@@ -216,58 +230,24 @@ export default async function plugin(bb: BbPluginApi) {
     return readOverrides(metadata?.[THREAD_METADATA_KEY]);
   }
 
-  /** Fill in the project from the thread when only the thread is known. */
-  async function resolveTarget(
-    target: Target,
-  ): Promise<{ threadId: string | null; projectId: string | null }> {
+  async function resolveTarget(target: Target) {
     const threadId = target.threadId ?? null;
-    let projectId = target.projectId ?? null;
-    if (projectId === null && threadId !== null) {
-      projectId = (await bb.sdk.threads.get({ threadId })).projectId;
+    const thread = threadId === null ? null : await bb.sdk.threads.get({ threadId });
+    if (thread && target.projectId !== undefined && target.projectId !== thread.projectId) {
+      throw new Error(`Thread ${threadId} belongs to project ${thread.projectId}, not ${target.projectId}.`);
     }
-    return { threadId, projectId };
+    const projectId = thread?.projectId ?? target.projectId ?? null;
+    const scope: Scope = thread?.environmentId
+      ? { environmentId: thread.environmentId }
+      : projectId ? { projectId } : {};
+    return { threadId, thread, projectId, scope };
   }
 
-  /** Fill empty profiles from the thread's own provider, model and reasoning. */
-  async function resolveProfiles(
-    threadId: string | null,
-    values: DelegateSettings,
-    issues: z.infer<typeof profileIssuesSchema>,
-  ): Promise<SettingsView["profiles"]> {
-    let own: { provider: string; model: string; reasoning: string } | null = null;
-    if (threadId !== null && PROFILE_ROLES.some((role) => isSameAsThread(values, role))) {
-      const [thread, options] = await Promise.all([
-        bb.sdk.threads.get({ threadId }),
-        bb.sdk.threads.defaultExecutionOptions({ threadId }),
-      ]);
-      own = {
-        provider: thread.providerId,
-        model: options?.model ?? "",
-        reasoning: options?.reasoningLevel ?? "",
-      };
-    }
-    function profile(role: ProfileRole) {
-      const keys = PROFILE_KEYS[role];
-      const sameAsThread = isSameAsThread(values, role);
-      return {
-        ...(sameAsThread && own !== null ? own : {
-          provider: values[keys.provider],
-          model: values[keys.model],
-          reasoning: values[keys.reasoning],
-        }),
-        sameAsThread,
-        issue: issues[role],
-      };
-    }
-    return {
-      implement: profile("implement"),
-      investigate: profile("investigate"),
-      review: profile("review"),
-    };
-  }
-
-  async function view(target: Target): Promise<SettingsView> {
-    const { threadId, projectId } = await resolveTarget(target);
+  async function view(
+    target: Awaited<ReturnType<typeof resolveTarget>>,
+    run: Overrides = {},
+  ): Promise<SettingsView> {
+    const { threadId, thread, projectId, scope } = target;
     const levels = {
       global: globalValues(),
       project: await readProject(projectId),
@@ -275,20 +255,42 @@ export default async function plugin(bb: BbPluginApi) {
     };
     const resolved = resolveSettings(levels);
     const projectValues = { ...levels.global, ...levels.project };
-    await refreshModels([levels.global, projectValues, resolved.values]);
-    const issues = {
-      global: profileIssues(levels.global),
-      project: profileIssues(projectValues),
-      thread: profileIssues(resolved.values),
+    const options = threadId === null ? null :
+      await bb.sdk.threads.defaultExecutionOptions({ threadId }).catch(() => null);
+    const own = thread && {
+      provider: thread.providerId,
+      model: options?.model ?? "",
+      reasoning: options?.reasoningLevel ?? "",
     };
+    async function profiles(values: DelegateSettings, overrides?: Overrides) {
+      async function check(role: ProfileRole) {
+        const profile = resolveProfile(values, role, own, overrides);
+        // A project or global form has no supervisor thread to validate yet.
+        if (profile.sameAsThread && !thread) {
+          return { provider: "", model: "", reasoning: "", sameAsThread: true, issue: null };
+        }
+        return checkProfile(profile, scope);
+      }
+      const [implement, investigate, review] = await Promise.all([
+        check("implement"), check("investigate"), check("review"),
+      ]);
+      return { implement, investigate, review };
+    }
+    async function issues(values: DelegateSettings) {
+      const { implement, investigate, review } = await profiles(values);
+      return { implement: implement.issue, investigate: investigate.issue, review: review.issue };
+    }
+    const [global, project, saved, effective] = await Promise.all([
+      issues(levels.global), issues(projectValues), issues(resolved.values), profiles(resolved.values, run),
+    ]);
     return {
       projectId,
       threadId,
       ...resolved,
       levels,
       summary: summariseSettings(resolved.values),
-      profiles: await resolveProfiles(threadId, resolved.values, issues.thread),
-      profileIssues: issues,
+      profiles: effective,
+      profileIssues: { global, project, thread: saved },
     };
   }
 
@@ -297,37 +299,40 @@ export default async function plugin(bb: BbPluginApi) {
     level: Level,
     change: { set: Overrides; unset: readonly SettingKey[] },
   ): Promise<SettingsView> {
-    const { threadId, projectId } = await resolveTarget(target);
+    const resolvedTarget = await resolveTarget(target);
+    const { threadId, projectId } = resolvedTarget;
     if (level === "global") {
-      // Apply each patch to the latest saved values, even when writes overlap.
-      const write = globalWrite.then(async () => {
+      await serialise(GLOBAL_KEY, async () => {
         const next = applyOverrides(globalOverrides, change);
         if (Object.keys(next).length === 0) await bb.storage.kv.delete(GLOBAL_KEY);
         else await bb.storage.kv.set(GLOBAL_KEY, next);
         globalOverrides = next;
       });
-      globalWrite = write.catch(() => {});
-      await write;
     } else if (level === "project") {
       if (projectId === null) throw new Error("No project to change.");
       const key = PROJECT_KEY_PREFIX + projectId;
-      const next = applyOverrides(await readProject(projectId), change);
-      if (Object.keys(next).length === 0) await bb.storage.kv.delete(key);
-      else await bb.storage.kv.set(key, next);
-      projectCache.set(projectId, next);
+      await serialise(key, async () => {
+        const next = applyOverrides(await readProject(projectId), change);
+        if (Object.keys(next).length === 0) await bb.storage.kv.delete(key);
+        else await bb.storage.kv.set(key, next);
+        projectCache.set(projectId, next);
+      });
     } else {
       if (threadId === null) throw new Error("No thread to change.");
-      const next = applyOverrides(await readThread(threadId), change);
-      await bb.sdk.threads.updatePluginMetadata({
-        threadId,
-        set: { [THREAD_METADATA_KEY]: next },
+      await serialise(`thread:${threadId}`, async () => {
+        const next = applyOverrides(await readThread(threadId), change);
+        await bb.sdk.threads.updatePluginMetadata({
+          threadId,
+          set: { [THREAD_METADATA_KEY]: next },
+        });
       });
     }
-    bb.realtime.publish(SETTINGS_CHANGED, { level });
-    return view({
-      threadId: threadId ?? undefined,
-      projectId: projectId ?? undefined,
-    });
+    try {
+      bb.realtime.publish(SETTINGS_CHANGED, { level });
+      return await view(resolvedTarget);
+    } catch (cause) {
+      throw new Error("Settings saved, but the view could not be refreshed. Reload settings.", { cause });
+    }
   }
 
   // Ask top-level threads to delegate by default. Implementer threads (which
@@ -350,7 +355,7 @@ export default async function plugin(bb: BbPluginApi) {
   });
 
   bb.rpc.register(rpcContract, {
-    settings_get: (target) => view(target),
+    settings_get: async (target) => view(await resolveTarget(target)),
     settings_update: ({ level, set, unset, ...target }) =>
       update(target, level, { set, unset }),
     project_overrides_list: async () => {
@@ -492,9 +497,29 @@ export default async function plugin(bb: BbPluginApi) {
       commands: {
         settings: cliCommand({
           summary: "Show the settings that apply to a thread or project",
-          options: targetOptions,
+          options: {
+            ...targetOptions,
+            override: {
+              type: "string", repeatable: true, placeholder: "key=value",
+              description: "Check profiles with a run-only profile setting (repeatable, requires --json)",
+            },
+          },
           async run({ options }, ctx) {
-            return reply(await view(cliTarget(options, ctx)), options.json);
+            const run: Overrides = {};
+            for (const pair of options.override ?? []) {
+              const separator = pair.indexOf("=");
+              const key = pair.slice(0, separator);
+              if (!options.json || separator < 1 || !isSettingKey(key) || !isProfileKey(key)) {
+                throw new PluginCliError("Use --json and --override <profile-key>=<value>.", {
+                  code: "invalid_override",
+                });
+              }
+              const parsed = parseSettingValue(key, pair.slice(separator + 1));
+              if (!parsed.ok) throw new PluginCliError(parsed.error, { code: "invalid_value" });
+              Object.assign(run, parsed.value);
+            }
+            const target = await resolveTarget(cliTarget(options, ctx));
+            return reply(await view(target, run), options.json);
           },
         }),
         set: cliCommand({

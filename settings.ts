@@ -119,6 +119,36 @@ export function isSameAsThread(values: DelegateSettings, role: ProfileRole): boo
   return Object.values(keys).every((key) => values[key] === "");
 }
 
+export type Profile = { provider: string; model: string; reasoning: string };
+
+export function isProfileKey(key: SettingKey): boolean {
+  return Object.values(PROFILE_KEYS).some((keys) =>
+    Object.values(keys).some((candidate) => candidate === key),
+  );
+}
+
+/** Apply run-only choices to the saved profile, or to the inherited thread defaults. */
+export function resolveProfile(
+  values: DelegateSettings,
+  role: ProfileRole,
+  own: Profile | null,
+  run: Overrides = {},
+) {
+  const keys = PROFILE_KEYS[role];
+  if (Object.values(keys).every((key) => (run[key] ?? values[key]) === "")) {
+    const empty = { provider: "", model: "", reasoning: "" };
+    return { ...(own ?? empty), sameAsThread: true, inheritedReasoning: true };
+  }
+  const base = isSameAsThread(values, role) ? own : null;
+  return {
+    provider: run[keys.provider] ?? base?.provider ?? values[keys.provider],
+    model: run[keys.model] ?? base?.model ?? values[keys.model],
+    reasoning: run[keys.reasoning] ?? base?.reasoning ?? values[keys.reasoning],
+    sameAsThread: false,
+    inheritedReasoning: base !== null && run[keys.reasoning] === undefined,
+  };
+}
+
 /** A profile as text, such as `codex/gpt-6.2-sol · medium`. */
 export function describeProfile(values: DelegateSettings, role: ProfileRole): string {
   if (isSameAsThread(values, role)) return "the supervisor's model";
@@ -213,13 +243,10 @@ export function parseSettingValue(
   key: SettingKey,
   text: string,
 ): { ok: true; value: Overrides } | { ok: false; error: string } {
-  const isProfileKey = Object.values(PROFILE_KEYS).some((keys) =>
-    (Object.values(keys) as string[]).includes(key),
-  );
   const raw: unknown =
     key === "passes" || key === "parallel"
       ? Number(text)
-      : isProfileKey && text === SAME_AS_THREAD
+      : isProfileKey(key) && text === SAME_AS_THREAD
         ? ""
         : text;
   const parsed = settingsSchema.shape[key].safeParse(raw);
