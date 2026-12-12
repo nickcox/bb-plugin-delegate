@@ -7,13 +7,19 @@ description: Act as supervisor for coding work – hand implementation or invest
 
 You are the supervisor. Child threads do the work; you plan, brief, review, decide and report. Work through the whole task without the user unless one of the stop conditions below applies.
 
+The delegation policy is an instruction, not a permission control. Even under `strict`, an explicit request to do the work yourself overrides the policy for that task. Do not start this procedure in that case.
+
 ## Settings
 
-Each time this skill is invoked, run `bb delegate settings --json` from this thread before planning, and run it again before spawning each child. The user can change settings between turns, for example in the thread panel, so never reuse values read earlier in the conversation. The output's `values` are the current saved settings: the user's values for this thread, then for this project, then for all projects. Values in the user's request, in plain words or as `key=value`, take precedence over them.
+Run `bb delegate settings --json` from this thread before planning and again before each spawn. On every read, include one `--override key=value` per run-only profile key, including `investigate…` and `review…` keys. For example: `bb delegate settings --json --override provider=pi --override model=<model-id> --override reasoning=high`. Apply other request settings separately over `values` (thread, then project, then global). Never pass them to `--override`.
 
-The output's `profiles` give the provider, model and reasoning level to spawn each role with (`implement`, `investigate`, `review`). Before spawning each child, check the role's `issue` field in the fresh output. If it is not `null`, stop, tell the user the issue and ask what to use.
+Use `profiles.<role>` (`implement`, `investigate`, `review`) for the effective provider, model, reasoning, `sameAsThread` and `issue`. Do not merge profiles yourself: `values`, `levels` and `profileIssues` describe saved settings. `same` clears one key; clearing all three restores supervisor inheritance. A partial override of an inherited profile keeps the thread's other defaults. An explicit saved profile never fills gaps from the thread.
 
-A profile uses this thread's own settings only when all three values are empty, and is marked `sameAsThread`. Use `profiles` rather than the raw profile values, which are empty in that case. In a request, use `same` for all three keys (for example `provider=same model=same reasoning=same`) to use this thread's own settings for that run.
+Before spawning, check the effective `issue` and verify the exact model on the intended machine (`environment.hostId` for an existing environment): `bb provider models <provider> --machine <machine-id> --project <projectId> --selected-model <model> --json`. Use the settings output's `projectId` here and in both spawn commands.
+
+- If `reasoningDiscovery` is still `unknown` after `--selected-model`, stop and ask. An empty list alone does not establish that there are no choices.
+- With selectable `supportedReasoningEfforts`, require a matching `reasoningEffort`. With `reasoningDiscovery=known` and no choices, omit `--reasoning-level` and its value. The effective profile normalises an implicit inherited default to empty, even if ACP reports a level. Never pass a blank level or silently discard an unsupported explicit level.
+- If an issue remains, the profile cannot be verified or the project or machine is unclear, explain why and ask what to use. Never guess or substitute a model or level.
 
 | Setting | Meaning |
 | --- | --- |
@@ -38,8 +44,6 @@ Three settings exist only in the request:
 | `task` | none | `conversation`, a file path, a tracker ID, `next` or `next:<goal-id>`. Put values with spaces in double quotes; see Task source |
 | `base` | the current branch | Branch each worktree starts from |
 
-If the request names a different provider, model or reasoning level, check it exists with `bb provider models <provider> --json` before spawning. Do not guess model IDs or substitute a different model; if a profile's provider or model is unavailable, stop and ask rather than use another.
-
 If the user asks you to change a saved setting ("use Claude for this project from now on"), use `bb delegate set <key> <value> --level thread|project|global`, or `bb delegate unset <key> --level ...` to go back to the level below or to the plugin default at the global level. Set all three profile values to `same` to use the supervisor thread's own. The CLI checks provider IDs and warns if a profile is incomplete or the model does not match the provider. The user can also edit all three values together in the Delegate settings form. Change saved settings only when asked; a value given for one run belongs in that run only.
 
 Invoking this skill authorises spawning child threads and worktrees, sending them messages, and committing on their worktree branches. It does not authorise landing work: do that only when `land` is `ff` or `pr`.
@@ -60,11 +64,20 @@ Take the task from the first of these that applies:
 3. `task=next` or `task=next:<goal-id>` – list ready tasks in the project or under the named goal. Work through them under Parallel work and the `parallel` limit, and report per task. Skip tasks already in progress unless named explicitly. Recheck readiness as work finishes; do not pick the same task twice in one run. If nothing is ready, say so.
 4. `task=<id>` – read one task from the project's tracker (for example `DOC-12` in bb Tasks).
 5. Task text in the request – use it.
-6. No task given – the task is the next steps agreed in this conversation. Use what was agreed, not ideas that were discussed and set aside. If the conversation has been compacted and a detail you need is no longer clear, or nothing was clearly agreed, stop and ask.
+6. No task given – the task is the next steps agreed in this conversation. Use what was agreed, not ideas that were discussed and set aside. After compaction check `bb thread log --self --all` first. Ask if the agreement is still unclear.
 
 A section headed `Extra instructions:` in the request is not the task. It adds guidance or constraints to it: include it in `task.md` and in every brief, and check the work against it in review. If it conflicts with the task, the extra instructions apply, because the user wrote them for this run; mention the conflict in your plan.
 
-Whatever the source, write the task you will work from to `$BB_THREAD_STORAGE/delegate/<task>/task.md`, where `<task>` is a short kebab-case name. This file is the record that briefs, reviews and the final report are checked against. Keep every other file for the task (briefs, fix messages, reports, reviews) in the same directory.
+Whatever the source, write the task you will work from to `$BB_THREAD_STORAGE/delegate/<task>/task.md`, using a unique short kebab-case name per task, including split tasks. Keep briefs, fix messages, reports and reviews alongside it.
+
+In each `task.md`, keep the task, source or tracker ID, acceptance criteria and run overrides. Update these entries as events happen, before yielding:
+
+- **Children:** role, thread ID, environment ID (or pending), branch and path where applicable.
+- **Progress:** state, pass count and limit, checks, review outcomes, reviewed SHA for implementations, outstanding action or failure.
+- **Landing:** mode, starting branch and SHA, intended destination branch and SHA, accepted SHA, actual result (including PR URL or landed SHA). Use `not applicable` for investigations.
+- `## Waiting on the user` only for unresolved decisions (step 6).
+
+After interruption, reconcile these records with thread history as in [catch-up](../catch-up/SKILL.md#check-what-happened), Git and any tracker or PR before resuming. Do not repeat a spawn, message, write or landing with an uncertain outcome. Respect a user stop.
 
 ### Choose a tracker
 
@@ -93,13 +106,15 @@ When splitting a tracked task, create a tracker sub-task for each part if writes
 
 ### bb Tasks dispatch preset
 
+Native dispatch attaches the supervisor and moves `todo` or `backlog` to `in_progress` before Delegate runs. For read-only tracker access, use `/delegate tracker=bb-tasks task=DOC-12 trackerUpdates=off` directly instead. The generated dispatch prompt requests updates; apply `trackerUpdates` to all subsequent writes.
+
 Create a preset only when the user asks. Use the provider, model, reasoning level and permission mode they choose; ask for any that are missing. Use the project default environment so the supervisor can create its own child worktrees:
 
 ```sh
 bb tasks preset create --name "Delegate supervisor" \
   --provider <provider> --model <model> --reasoning <level> \
   --permission <mode> --environment project-default \
-  --instructions "Use the delegate skill as supervisor for the dispatched bb Tasks task. Use tracker=bb-tasks and task=<the dispatched task key>."
+  --instructions "Use the delegate skill as supervisor for the dispatched bb Tasks task. Use tracker=bb-tasks and task=<the dispatched task key>. Defer all further tracker writes to Delegate's trackerUpdates rules, including updates requested by dispatch."
 ```
 
 The user can then choose that preset when dispatching a task, or run `bb tasks dispatch <key> --preset "Delegate supervisor"`. Treat the dispatched key as an explicit task ID, not a request for the next ready task.
@@ -119,7 +134,7 @@ Run tasks at the same time only when all of these hold:
 - none depends on a design decision that has not been made yet, or on another task's result
 - each can be reviewed and accepted on its own
 
-Otherwise run them one after another: when tasks share files, a schema or an interface, conflicts and rework cost more than the time saved. Start a task that depends on another only after that task is accepted, with `--base-branch` set to the accepted branch.
+Record the base branch and full SHA before spawning. Start independent worktrees from that same SHA. Run tasks that cannot run in parallel in order. Start dependent work only from the accepted prerequisite SHA. Verify the new worktree's starting commit; a bare branch name can select `origin` instead of local history. Use `refs/heads/<branch>` to select a verified local branch. Record the intended landing destination separately: starting from a prerequisite does not authorise changing its branch. Ask if the destination is unclear.
 
 Never have more than `parallel` child threads running at once, counting implementers, investigators and independent reviewers. Start the next task when one finishes. Investigations change nothing, so they are the safest to run side by side, for example to compare two approaches.
 
@@ -138,7 +153,7 @@ Write each brief to `$BB_THREAD_STORAGE/delegate/<task>/brief.md`. The child can
 For an implementation, also:
 
 - **Checks** – the commands to run before finishing. If the fix follows a bug investigation, turn the reproduction into a regression test.
-- **Git** – commit on the worktree's branch; do not push, merge, rebase onto other branches or touch the base branch. Make fixes in new commits rather than amending, so each pass can be reviewed on its own.
+- **Git** – give the expected starting SHA and require the child to check HEAD against it before editing. Stop on a mismatch. Commit on the worktree's branch; do not push, merge, rebase onto other branches or touch the base branch. Make fixes in new commits rather than amending, so each pass can be reviewed on its own.
 - **Final reply** – a summary of the change, the commits made, each check run and its result, any deviation from the brief, and any open questions.
 
 For an investigation, also:
@@ -150,21 +165,21 @@ For an investigation, also:
 
 A new worktree starts from committed history, so it cannot see uncommitted changes in the current checkout. Check with `git status` before spawning:
 
-- If the task concerns uncommitted work (for example "why does my current change fail?"), run an investigation in the current environment instead of a worktree, with `--environment "$BB_ENVIRONMENT_ID"` in place of `--new-environment worktree`, and tell the investigator not to change any files.
+- If the task concerns uncommitted work (for example "why does my current change fail?"), run an investigation in the current environment instead of a worktree, with `--environment "$BB_ENVIRONMENT_ID"` in place of the entire `--machine … --new-environment worktree --base-branch …` line, and tell the investigator not to change any files.
 - If an implementation depends on uncommitted changes, stop and ask the user to commit them, or to confirm that the task should start without them.
 
-Re-read the settings as described in Settings, then spawn the child with the profile for its kind from the fresh `profiles` (`implement` or `investigate`). Both kinds get their own worktree, so an investigation's experiments never touch the user's checkout:
+Re-read settings and resolve the effective profile for the child's kind. By default, spawn in a new worktree on the machine you checked:
 
 ```sh
-bb thread spawn --json \
-  --new-environment worktree --base-branch <base> \
+bb thread spawn --json --project <projectId> \
+  --machine <machine-id> --new-environment worktree --base-branch <base-ref> \
   --parent-self --parent-notifications auto \
   --provider <provider> --model <model> --reasoning-level <reasoning> \
   --title "<Implement|Investigate>: <short task title>" \
   --prompt-file "$BB_THREAD_STORAGE/delegate/<task>/brief.md"
 ```
 
-Record the returned thread `id` and `environmentId` for each task. For tracked work, attach the child to the corresponding task if the adapter supports it and writes are allowed. bb wakes you when a child finishes, fails or is blocked, so end your turn (or work on another task) instead of polling.
+For every spawn, including reviews, save `id` immediately. If `environmentId` is null, mark it pending and read `bb thread show <id> --json` after setup. Save `thread.environmentId` once available. Never pass null to another command or spawn a replacement because setup is pending. For tracked work, attach the child to the corresponding task if the adapter supports it and writes are allowed. bb wakes you when a child finishes, fails or is blocked, so end your turn (or work on another task) instead of polling.
 
 ## 3. Review
 
@@ -172,7 +187,7 @@ When a child finishes and submits work for review, record the in-review status f
 
 For an implementation:
 
-1. Get the worktree path with `bb environment show <environmentId> --json` and read the full diff against the base branch (`git -C <path> diff <base>...HEAD`, or `bb git diff <environmentId>`).
+1. Get the worktree path with `bb environment show <environmentId> --json`. Record the branch and full HEAD SHA (`git -C <path> rev-parse HEAD`). Read `git -C <path> diff <base-sha>...<reviewed-sha>` or `bb git diff <environmentId> --target branch_committed --merge-base-branch <base-sha>` with HEAD at that SHA. Include the full proposed change against the intended destination if it differs.
 2. Run the checks yourself in the worktree and read the results.
 3. Confirm that:
    - every acceptance criterion is met, with tests that show the behaviour
@@ -186,16 +201,16 @@ If the child asked a question, answer it from the task, the code or sensible def
 
 ## 4. Independent review
 
-For implementation work, decide whether a second reviewer on a different model also reviews the change:
+Independent review means a separate reviewer thread using the configured review profile, even when it uses the same model as the supervisor or implementer. For implementation work:
 
 - `review=independent` – always, once your own review passes.
 - `review=auto` – when the change is risky: data or schema migrations, security, authentication or permissions, concurrency, public interfaces, deleting data or code paths, a large diff (roughly 400 changed lines or more), or a task that needed two or more fix passes.
 - `review=supervisor` – never.
 
-Write a review brief to `$BB_THREAD_STORAGE/delegate/<task>/review-brief.md` containing the task, the acceptance criteria, the base branch and the worktree path. Ask for numbered findings, each with file and line, severity (`must fix`, `should fix`, `optional`) and the reason, and tell the reviewer not to change any files. Re-read the settings as described in Settings and use the fresh `review` profile from `profiles`. Spawn the reviewer in the implementer's environment so it reads the same code:
+Write a review brief to `$BB_THREAD_STORAGE/delegate/<task>/review-brief.md` containing the task, the acceptance criteria, the base and destination branches and SHAs, the reviewed SHA and the worktree path. Ask for numbered findings, each with file and line, severity (`must fix`, `should fix`, `optional`) and the reason, and tell the reviewer not to change any files. Re-read settings and resolve the effective `review` profile. Spawn the reviewer in the implementer's environment so it reads the same code:
 
 ```sh
-bb thread spawn --json \
+bb thread spawn --json --project <projectId> \
   --environment <environmentId> \
   --parent-self --parent-notifications auto \
   --provider <review provider> --model <review model> --reasoning-level <review reasoning> \
@@ -203,7 +218,7 @@ bb thread spawn --json \
   --prompt-file "$BB_THREAD_STORAGE/delegate/<task>/review-brief.md"
 ```
 
-Apply the same tracker constraints to the reviewer as to other children, and attach the review thread if supported and allowed. Save its findings to `review.md` in the task directory and judge each one yourself; you make the decision, not the reviewer. Run the independent review again only if the fixes went well beyond those findings.
+Apply the same tracker constraints to the reviewer as to other children, and attach the review thread if supported and allowed. Save its findings to `review.md` in the task directory and judge each one yourself; you make the decision, not the reviewer. After fixes, repeat your own checks and review on the new SHA. Repeat independent review when required by the user or `review=independent`. For `auto`, reassess risk after each pass and request review if newly required or the fixes went beyond the previous findings.
 
 Include findings from either review in a fix pass if you agree the change falls short of the task or introduces a bug, even if the fix touches files the brief did not name. If a finding calls for a new feature, broader design, guarantee or interface the task did not ask for, ask the user or list it as a possible follow-up in the report instead.
 
@@ -243,13 +258,16 @@ For tracked work, add the reason to the tracker and follow the adapter's blocked
 
 ## 7. Accept and report
 
-When an implementation task passes review:
+For an accepted investigation, skip landing regardless of `land`. No accepted SHA is required. Go straight to reporting and any permitted tracker updates.
 
-- `land=none`: leave the branch and worktree as they are.
-- `land=ff`: fast-forward the base branch to the accepted commit. If the base has moved, for example because another task landed first, ask the implementer to rebase onto the new base and rerun its checks, review what changed, then fast-forward. Stop and ask only if the rebase has conflicts the implementer cannot resolve within the task.
-- `land=pr`: push the branch and open a pull request with `gh`, then report its URL.
+For an accepted implementation, record the full reviewed SHA. For `land=none`, leave the branch and worktree unchanged.
 
-When several tasks are accepted together, land the smallest and least risky first, then bring the others up to date with it as described for `land=ff`.
+For `ff` and `pr`, immediately before acting, verify the repository, clean worktree, source branch tip at the accepted SHA and intended destination branch at its recorded SHA (check the remote for a PR). If either tip changed, stop landing. Resolve unexpected changes with the user. For an expected base advance, have the implementer update the branch if needed, then rerun checks and required reviews against the new base and record the new SHAs. Never force-push.
+
+- `land=ff`: in a clean checkout of the verified destination, run `git merge --ff-only <accepted-sha>`, not a branch name. Confirm the destination now points to that SHA.
+- `land=pr`: push only `git push <remote> <accepted-sha>:refs/heads/<source>`. Recheck both remote tips against the recorded SHAs and stop on any mismatch before `gh pr create --base <destination> --head <source>` in the intended repository. Verify the PR base, head SHA and URL; report any mismatch immediately. Opening a PR is not landing it.
+
+Fast-forward parallel branches one at a time, rechecking the destination after each. Independent PRs target the agreed base, not each other. For a stacked PR, verify the agreed prerequisite branch exists remotely at the accepted SHA. If it does not, ask rather than publishing another branch or changing the target.
 
 Do not archive accepted implementation threads unless the work has landed. Archiving removes the worktree after a few minutes. Archive investigation and review threads once you have saved their reports.
 

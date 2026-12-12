@@ -1,5 +1,7 @@
 # bb Tasks
 
+Native dispatch already attaches the supervisor and moves `todo` or `backlog` to `in_progress`. Do not repeat those updates. Follow Delegate's `trackerUpdates` for all further writes, even when the dispatch prompt requests them. For read-only tracker access, use `/delegate tracker=bb-tasks task=DOC-12 trackerUpdates=off` instead of dispatch.
+
 ## Read one task
 
 Run `bb tasks show <key> --json`. Read the description and comments, and check for relevant attachments.

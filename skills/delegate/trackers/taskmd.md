@@ -10,7 +10,7 @@ Run `taskmd get <id> --exact --format json`. Confirm the returned ID matches; re
 
 Run `taskmd next --status pending --format json`. Without the status filter, `next` also considers in-progress tasks. The default limit is five recommendations; increase `--limit` if needed. A task with unresolved direct children or unfinished dependencies is not ready.
 
-Add `--root <goal-id>` for a goal. taskmd can include prerequisites outside the goal's sub-tasks; only take them if they are within the requested scope, and report any that block the goal.
+For `next:<goal-id>`, add `--root <goal-id>`. Exclude the goal itself even when all its children are complete. Check parent links and keep only descendants unless the user explicitly included outside prerequisites. Report blockers outside scope. Increase `--limit` if filtering could hide ready work. If only the goal remains, report no ready work under it.
 
 ## Set status
 

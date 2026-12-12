@@ -9,18 +9,20 @@ You are the supervisor. Until the user answers a decision, read only. Do not wri
 
 ## Check what happened
 
-Find the user's last message before this request. Count every user-role message except those starting with `[bb system]` (bb notifications) or `[bb message from thread:` (messages from other threads). An earlier `/catch-up` counts.
+Find the user's last message before this request. If context is missing or compacted, recover the conversation and decisions from `bb thread log --self --all` (for long logs, page `--json --limit 100` with `--after-seq <last-seq>` until exhausted). Count every user-role message except those starting with `[bb system]` (bb notifications) or `[bb message from thread:` (messages from other threads). An earlier `/catch-up` counts.
 
 Start your list of open decisions with the `## Waiting on the user` section in each `$BB_THREAD_STORAGE/delegate/<task>/task.md`, where present. Then check the visible conversation and the supervisor's other records:
 
-- Read the rest of each `task.md` and the briefs, fix messages, reports and reviews in the task directory.
-- Run `bb thread list --parent-thread "$BB_THREAD_ID" --json --include-archived`. Match children to tasks and use `bb thread show <id> --json` where needed. Check each child's status (running, idle or in error) and `archivedAt` separately. Check the records for whether the work was accepted, a pull request was opened or the work landed. Neither an idle nor an archived thread proves the work landed.
+- Check each `task.md` for the source and overrides, Children, Progress and Landing entries. Include older or incomplete records. Read briefs, fix messages, reports and reviews as needed.
+- Run `bb thread list --parent-thread "$BB_THREAD_ID" --include-hidden --include-archived --limit 100 --offset 0 --json`. Increase the offset by the number returned until the array is empty. Combine all pages with saved child IDs and IDs from the supervisor log, removing duplicates.
+- Use `bb thread show <id> --json` for each child, including saved IDs absent from the list. Check `thread.status`, `thread.archivedAt` and `thread.environmentId` separately. Use `bb thread log <id> --all` to recover missing replies, questions or pass counts. Report unavailable records.
+- Compare reviewed SHAs and intended destinations with Git and PR state where available. Distinguish acceptance, an open PR and landed work. Idle or archived status proves none of these.
 
-Briefly recap what happened since that last message: outcomes, work that landed, failures, decisions made and work still running. If compaction removed the last message, say you cannot tell exactly when the user last wrote and recap from the records instead. Say what you cannot confirm rather than guessing. Refer to children as `@thread:<id>` and link to relevant files.
+Briefly recap what happened since that last message: outcomes, work that landed, failures, decisions made and work still running. If even the log lacks the last message, say you cannot tell exactly when the user last wrote and recap from the records instead. Say what you cannot confirm rather than guessing. Refer to children as `@thread:<id>` and link to relevant files.
 
 ## Ask about open decisions
 
-Look through the whole visible conversation and the records, including before the recap period. Add any decisions still waiting for the user that were not recorded in `task.md`. Check for:
+Look through the conversation, recovered history and records, including before the recap period. Add any decisions still waiting for the user that were not recorded in `task.md`. Check for:
 
 - accepted work waiting for the user to say whether to land it (`land=none`)
 - a [delegate stop condition](../delegate/SKILL.md#6-stop-conditions), such as a task still failing review after all fix passes or a question only the user can answer

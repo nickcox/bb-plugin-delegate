@@ -13,16 +13,18 @@ A bb plugin for supervised delegation. A supervisor thread hands a coding task t
   - the investigator profile (`investigateProvider`, `investigateModel`, `investigateReasoning`)
   - independent review (`review`: `auto`, `supervisor`, `independent`) and the reviewer profile (`reviewProvider`, `reviewModel`, `reviewReasoning`)
   - the task tracker (`tracker`), whether the supervisor writes to it (`trackerUpdates`) and the path to a custom adapter (`trackerGuide`)
-- **A delegation policy for top-level threads.** Unless `delegation` is `off`, the plugin adds instructions asking the thread's agent to delegate investigation and implementation with the skill. `prefer` still allows quick reads and trivial edits; `strict` forbids project edits. Child threads and side chats get no policy, so implementers do their own work.
+- **A delegation policy for top-level threads.** Unless `delegation` is `off`, the plugin adds instructions asking the thread's agent to delegate investigation and implementation with the skill. `prefer` still allows quick reads and trivial edits; `strict` tells the supervisor not to edit project files itself. These are instructions, not enforced permissions. An explicit request to do the work yourself overrides either policy for that task. Child threads and side chats get no policy, so implementers do their own work.
 - **A Delegate row in the thread context card**, showing the model and passes that apply to the thread. Clicking it opens a dialog to change the values for the thread or for its project.
 - **Composer controls:**
   - a Delegate button beside the voice button, which opens a dialog to change settings for one run and send
   - a "Delegate…" row in the `+` menu, which opens the same dialog (the button is hidden when the composer uses its compact layout)
   - a "Send as delegated task" row in the send button's menu, which sends straight away with the saved settings
 
-  Each sends the draft as `/delegate <changed settings>` followed by the draft as the task. With an empty draft in an existing thread, the task is the next steps agreed in that conversation.
+  The dialog can take the task from the draft, agreed next steps in an existing conversation, a Markdown file or a tracker ID or selector. With another source, the draft becomes extra instructions. The send menu uses the draft or, if empty in an existing thread, the agreed next steps.
 - **Settings for all projects** on the Delegate settings page. The page and the thread and project dialog use the same form: **Delegation**, **Models**, **Review and results**, and **Planning and tasks**. At the end, **More settings** holds the fix pass limit, the limit on child threads running at once, tracker updates and the custom tracker guide. It starts closed unless one of its visible settings can be reset. The form hides the reviewer model when independent review is set to **Never**, tracker updates when there is no tracker, and the guide unless a custom tracker is selected. Reset on the settings page restores the plugin's default. Below the form, **Projects with their own values** lists project overrides and lets you remove them.
-- **Profile warnings** in the forms and CLI. **Use supervisor's model** clears the profile so it uses the settings of whichever thread runs `/delegate` as supervisor. Otherwise, choose a provider, one of its models and a reasoning level. If bb cannot fetch a provider's model list, Delegate does not warn about the model. The skill stops and asks you before spawning a role whose profile reports an issue.
+- **Profile warnings** in the forms and CLI. **Use supervisor's model** clears the profile so it uses the settings of whichever thread runs `/delegate` as supervisor. Otherwise, choose a provider, model and available reasoning level. The supervisor applies one-run overrides before checking the resulting profile on the target machine. It asks if reasoning discovery remains inconclusive after checking the selected model. It omits the reasoning flag only when the model is known to have no selectable levels.
+
+Independent review uses a separate thread with the review profile, which can use the same model. For implementations, the supervisor records the reviewed commit and intended destination in `task.md` and rechecks both before a fast-forward or PR. With `land=none`, it leaves the branch for you.
 
 ## CLI
 
@@ -30,13 +32,18 @@ The skill reads its settings with `bb delegate settings --json`. The same comman
 
 ```sh
 bb delegate settings [--thread <id>] [--project <id>] [--json]
+bb delegate settings --json --override provider=pi --override model=<model-id> --override reasoning=high
 bb delegate set <key> <value> --level thread|project|global [--thread <id>] [--project <id>]
 bb delegate unset <key> --level thread|project|global [--thread <id>] [--project <id>]
 ```
 
 Run from a thread, the commands use that thread and its project. `--project` on its own means the project rather than the calling thread. Keys are listed under Saved settings above; `passes` takes 1–20.
 
-`settings --json` reports a warning in `profiles.<role>.issue`, or `null` if there is no warning. `set` rejects unknown provider IDs, but saves one key at a time even if the profile is incomplete or the model does not match the provider. It reports the issue so you can correct the other keys.
+Repeat `--override` once per run-only profile key, including investigator and reviewer keys such as `reviewModel`. Only profile keys are accepted. `same` clears one key; clearing all three restores the supervisor's profile. A partial override of an inherited profile keeps the thread's remaining defaults. Explicit saved profiles do not inherit missing fields.
+
+`profiles.<role>` reports the effective provider, model, reasoning, `sameAsThread` and `issue` (`null` if there is no warning). An implicit inherited reasoning level is empty for a model known to have no selectable levels. `values`, `levels` and `profileIssues` still describe saved settings. Overrides do not change them.
+
+`set` rejects unknown provider IDs, but saves one key at a time even if the profile is incomplete or the model does not match the provider. It reports the issue so you can correct the other keys.
 
 ## Task trackers
 
@@ -60,7 +67,7 @@ Run `taskmd --config config/tasks.yaml get <id> --exact --format json` from the 
 
 ## List ready tasks
 Run `taskmd --config config/tasks.yaml next --status pending --format json`.
-For a goal, add `--root <goal-id>` and keep only work in scope.
+For a goal, add `--root <goal-id>` and keep only descendants, never the goal itself.
 
 ## Set status
 Not supported by this read-only adapter.
@@ -77,13 +84,15 @@ Not supported.
 
 ### Dispatch a bb Tasks task to a supervisor
 
+**Dispatch changes the tracker.** bb Tasks attaches the supervisor and moves `todo` or `backlog` to `in_progress` before Delegate runs. `trackerUpdates=off` only prevents subsequent writes. For read-only tracker access, run `/delegate tracker=bb-tasks task=DOC-12 trackerUpdates=off` directly.
+
 Create a preset yourself or ask Delegate to create it. It will not create one automatically. Choose the provider, model, reasoning level and permission mode (`accept-edits`, `auto` or `full`). Use the project default environment so the supervisor can spawn children in their own worktrees:
 
 ```sh
 bb tasks preset create --name "Delegate supervisor" \
   --provider <provider> --model <model> --reasoning <level> \
   --permission <mode> --environment project-default \
-  --instructions "Use the delegate skill as supervisor for the dispatched bb Tasks task. Use tracker=bb-tasks and task=<the dispatched task key>."
+  --instructions "Use the delegate skill as supervisor for the dispatched bb Tasks task. Use tracker=bb-tasks and task=<the dispatched task key>. Defer all further tracker writes to Delegate's trackerUpdates rules, including updates requested by dispatch."
 ```
 
 Choose the preset in the task's dispatch menu or run `bb tasks dispatch DOC-12 --preset "Delegate supervisor"` with your task key.
