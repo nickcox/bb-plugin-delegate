@@ -22,4 +22,4 @@ A [bb Tasks dispatch preset](docs/guide.md#dispatch-a-bb-tasks-task-to-a-supervi
 
 ## For agents
 
-The skill reads its settings with `bb delegate settings --json` with `--override` for each one-run profile key, then checks the effective profile on the target machine. It asks if it cannot verify that profile. It changes saved settings with `bb delegate set` only when you ask.
+The skill reads policy with `bb delegate settings --json`. For each child, `bb delegate spawn` resolves the current role profile and checks the exact model on the target machine. Only an explicit user request or run picker change supplies one-run overrides and a reason. The supervisor asks if it cannot verify the profile. It changes saved settings with `bb delegate set` only when you ask.

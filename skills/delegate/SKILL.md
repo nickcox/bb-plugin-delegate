@@ -11,15 +11,22 @@ The delegation policy is an instruction, not a permission control. Even under `s
 
 ## Settings
 
-Run `bb delegate settings --json` from this thread before planning and again before each spawn. On every read, include one `--override key=value` per run-only profile key, including `investigate…` and `review…` keys. For example: `bb delegate settings --json --override provider=pi --override model=<model-id> --override reasoning=high`. Apply other request settings separately over `values` (thread, then project, then global). Never pass them to `--override`.
+Run `bb delegate settings --json` from this thread before planning and again before each spawn for non-profile policy. Apply other request settings over `values` (thread, then project, then global). Never pass non-profile settings to `--override`.
 
-Use `profiles.<role>` (`implement`, `investigate`, `review`) for the effective provider, model, reasoning, `sameAsThread` and `issue`. Do not merge profiles yourself: `values`, `levels` and `profileIssues` describe saved settings. `same` clears one key; clearing all three restores supervisor inheritance. A partial override of an inherited profile keeps the thread's other defaults. An explicit saved profile never fills gaps from the thread.
+Use `bb delegate spawn` for every child, including independent review. It reads current settings and supervisor defaults and verifies the exact model and reasoning on the target machine. Never construct a raw spawn, merge profiles yourself or copy profile arguments from saved settings, earlier commands or summaries, even after compaction.
 
-Before spawning, check the effective `issue` and verify the exact model on the intended machine (`environment.hostId` for an existing environment): `bb provider models <provider> --machine <machine-id> --project <projectId> --selected-model <model> --json`. Use the settings output's `projectId` here and in both spawn commands.
+By default pass no overrides. Only an explicit user request in conversation or a profile change in the run picker authorises `--override` for that role and run. Pass only the requested keys and a nonblank `--override-reason` explaining the source. Record the request in `task.md`. After compaction, check that record and keep applying the requested overrides to later children of that role within the same run, never to later runs. For example, for “delegate an investigation for me using Opus 5.5”, use these overrides only for that investigation:
 
-- If `reasoningDiscovery` is missing or still `unknown` after `--selected-model`, stop and ask. An empty list alone does not establish that there are no choices. A null `issue` is not proof of discovery.
-- With selectable `supportedReasoningEfforts`, require a matching `reasoningEffort`. With `reasoningDiscovery=known` and no choices, omit `--reasoning-level` and its value from both spawn examples below. The effective profile clears an inherited default in this case, even if ACP reports a level. For a one-run model without choices, forward the picker's `reasoning=same` (or `investigateReasoning=same` or `reviewReasoning=same`) along with the changed model settings. Never pass a blank level or silently discard an unsupported explicit level.
-- If an issue remains, the profile cannot be verified or the project or machine is unclear, explain why and ask what to use. Never guess or substitute a model or level.
+```sh
+bb delegate spawn --json --role investigate \
+  --machine <machine-id> --base-branch <base-ref> \
+  --title "Investigate: <short task title>" \
+  --prompt "$(cat "$BB_THREAD_STORAGE/delegate/<task>/brief.md")" \
+  --override investigateProvider=claude-code --override investigateModel=claude-opus-5-5 \
+  --override-reason 'User requested Opus 5.5 for this investigation'
+```
+
+`same` clears one key; clearing all three restores supervisor inheritance. Forward the picker's explicit `reasoning=same` (or `investigateReasoning=same` or `reviewReasoning=same`) for a model without selectable levels. If the request is ambiguous, the project or machine is unclear or validation fails (including when the selected model does not support the retained reasoning level), explain why and ask what to use. Never guess, substitute a model or level, or bypass the plugin.
 
 | Setting | Meaning |
 | --- | --- |
@@ -165,21 +172,19 @@ For an investigation, also:
 
 A new worktree starts from committed history, so it cannot see uncommitted changes in the current checkout. Check with `git status` before spawning:
 
-- If the task concerns uncommitted work (for example "why does my current change fail?"), run an investigation in the current environment instead of a worktree, with `--environment "$BB_ENVIRONMENT_ID"` in place of the entire `--machine … --new-environment worktree --base-branch …` line, and tell the investigator not to change any files.
+- If the task concerns uncommitted work (for example "why does my current change fail?"), run an investigation in the current environment instead of a worktree, with `--environment "$BB_ENVIRONMENT_ID"` in place of the entire `--machine … --base-branch …` line, and tell the investigator not to change any files.
 - If an implementation depends on uncommitted changes, stop and ask the user to commit them, or to confirm that the task should start without them.
 
-Re-read settings and resolve the effective profile for the child's kind. By default, spawn in a new worktree on the machine you checked:
+By default, spawn in a new worktree. Use `--role implement` for changes or `--role investigate` for answers. Read the brief locally and pass its contents as one quoted argument:
 
 ```sh
-bb thread spawn --json --project <projectId> \
-  --machine <machine-id> --new-environment worktree --base-branch <base-ref> \
-  --parent-self --parent-notifications auto \
-  --provider <provider> --model <model> --reasoning-level <reasoning> \
-  --title "<Implement|Investigate>: <short task title>" \
-  --prompt-file "$BB_THREAD_STORAGE/delegate/<task>/brief.md"
+bb delegate spawn --json --role implement \
+  --machine <machine-id> --base-branch <base-ref> \
+  --title "Implement: <short task title>" \
+  --prompt "$(cat "$BB_THREAD_STORAGE/delegate/<task>/brief.md")"
 ```
 
-For every spawn, including reviews, save `id` immediately. If `environmentId` is null, mark it pending and read `bb thread show <id> --json` after setup. Save `thread.environmentId` once available. Never pass null to another command or spawn a replacement because setup is pending. For tracked work, attach the child to the corresponding task if the adapter supports it and writes are allowed. bb wakes you when a child finishes, fails or is blocked, so end your turn (or work on another task) instead of polling.
+For every spawn, including reviews, save `id`, `profile`, `overrides` and `overrideReason` immediately. If `environmentId` is null, mark it pending and read `bb thread show <id> --json` after setup. Save `thread.environmentId` once available. Never pass null to another command or spawn a replacement because setup is pending. For tracked work, attach the child to the corresponding task if the adapter supports it and writes are allowed. bb wakes you when a child finishes, fails or is blocked, so end your turn (or work on another task) instead of polling.
 
 ## 3. Review
 
@@ -207,15 +212,12 @@ Independent review means a separate reviewer thread using the configured review 
 - `review=auto` – when the change is risky: data or schema migrations, security, authentication or permissions, concurrency, public interfaces, deleting data or code paths, a large diff (roughly 400 changed lines or more), or a task that needed two or more fix passes.
 - `review=supervisor` – never.
 
-Write a review brief to `$BB_THREAD_STORAGE/delegate/<task>/review-brief.md` containing the task, the acceptance criteria, the base and destination branches and SHAs, the reviewed SHA and the worktree path. Ask for numbered findings, each with file and line, severity (`must fix`, `should fix`, `optional`) and the reason, and tell the reviewer not to change any files. Re-read settings and resolve the effective `review` profile. Spawn the reviewer in the implementer's environment so it reads the same code:
+Write a review brief to `$BB_THREAD_STORAGE/delegate/<task>/review-brief.md` containing the task, the acceptance criteria, the base and destination branches and SHAs, the reviewed SHA and the worktree path. Ask for numbered findings, each with file and line, severity (`must fix`, `should fix`, `optional`) and the reason, and tell the reviewer not to change any files. Spawn the reviewer in the implementer's environment so it reads the same code. Do not carry over implementation or investigation overrides:
 
 ```sh
-bb thread spawn --json --project <projectId> \
-  --environment <environmentId> \
-  --parent-self --parent-notifications auto \
-  --provider <review provider> --model <review model> --reasoning-level <review reasoning> \
+bb delegate spawn --json --role review --environment <environmentId> \
   --title "Review: <short task title>" \
-  --prompt-file "$BB_THREAD_STORAGE/delegate/<task>/review-brief.md"
+  --prompt "$(cat "$BB_THREAD_STORAGE/delegate/<task>/review-brief.md")"
 ```
 
 Apply the same tracker constraints to the reviewer as to other children, and attach the review thread if supported and allowed. Save its findings to `review.md` in the task directory and judge each one yourself; you make the decision, not the reviewer. After fixes, repeat your own checks and review on the new SHA. Repeat independent review when required by the user or `review=independent`. For `auto`, reassess risk after each pass and request review if newly required or the fixes went beyond the previous findings.

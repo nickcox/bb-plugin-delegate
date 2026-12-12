@@ -1,0 +1,198 @@
+import assert from "node:assert/strict";
+import { test, type TestContext } from "node:test";
+import type { BbPluginApi } from "@get-bb/plugin-sdk";
+import { createFakePluginHost, makeThreadResponse } from "@get-bb/plugin-sdk/testing";
+import plugin from "../server.ts";
+
+const ctx = { threadId: "supervisor", projectId: "project" };
+const worktree = ["--machine", "remote", "--base-branch", "refs/heads/topic"];
+const reuse = ["--environment", "implementation"];
+const prompt = "Read this brief.\nDon't edit files.";
+const common = ["spawn", "--json", "--title", "Child", "--prompt", prompt, "--role"];
+const reason = ["--override-reason", "User requested Opus 5.5 for this investigation"];
+type Spawn = Parameters<BbPluginApi["sdk"]["threads"]["spawn"]>[0];
+
+async function setup(t: TestContext, onDiscovery?: (signal: AbortSignal) => void) {
+  const children: Spawn[] = [];
+  const queries: Record<string, unknown>[] = [];
+  const state = {
+    defaults: { model: "astra", reasoningLevel: "high" },
+    settings: {},
+    discovery: "known",
+    choices: ["medium", "high"],
+    available: true,
+    error: false,
+    projectId: "project",
+  };
+  const { bb, harness } = createFakePluginHost({
+    pluginId: "delegate",
+    sdk: {
+      threads: {
+        get: async ({ threadId }: typeof ctx) => {
+          if (threadId === "missing") throw new Error("Supervisor not found");
+          return makeThreadResponse({
+            id: threadId, projectId: "project", providerId: "pi", environmentId: "supervisor-env",
+          });
+        },
+        defaultExecutionOptions: async () => state.defaults,
+        getPluginMetadata: async () => ({ settings: state.settings }),
+        spawn: async (args: Spawn) => {
+          children.push(args);
+          return makeThreadResponse({
+            id: `child-${children.length}`,
+            environmentId: args.environment.type === "reuse" ? args.environment.environmentId : null,
+          });
+        },
+      },
+      environments: {
+        get: async () => ({ projectId: state.projectId, hostId: "review-machine" }),
+      },
+      system: {
+        executionOptions: async ({ signal, ...query }: { signal: AbortSignal } & Record<string, unknown>) => {
+          queries.push(query);
+          onDiscovery?.(signal);
+          const models = query.providerId === "claude-code" ? ["claude-opus-5-5"] : ["astra", "sol"];
+          return {
+            providers: ["pi", "claude-code"].map((id) => ({ id, available: state.available })),
+            models: [],
+            selectedOnlyModels: models.map((model) => ({
+              model, reasoningDiscovery: state.discovery,
+              supportedReasoningEfforts: state.choices.map((reasoningEffort) => ({ reasoningEffort })),
+            })),
+            modelLoadError: state.error ? { code: "auth_required" } : null,
+          };
+        },
+      },
+    } as never,
+  });
+  await plugin(bb);
+  t.after(() => harness.lifecycle.dispose());
+  const run = (args: string[], context: Partial<typeof ctx> & { signal?: AbortSignal } = ctx) =>
+    harness.behavior.runCli([...common, ...args], context);
+  async function spawn(...args: string[]) {
+    const result = await run(args);
+    assert.equal(result.exitCode, 0, result.stderr);
+    assert.ok(!result.stdout?.includes("Read this brief"));
+    return JSON.parse(result.stdout ?? "");
+  }
+  return { state, children, queries, spawn, run, kv: bb.storage.kv, harness };
+}
+
+test("each worktree spawn reads current settings at all levels and current thread defaults", async (t) => {
+  const { kv, state, children, queries, spawn } = await setup(t);
+  const start = () => spawn("implement", ...worktree);
+  assert.deepEqual(await start(), {
+    id: "child-1", environmentId: null, role: "implement", overrides: {}, overrideReason: null,
+    profile: { provider: "pi", model: "astra", reasoning: "high", sameAsThread: true },
+  });
+  assert.deepEqual(queries[0], {
+    providerId: "pi", selectedModel: "astra", hostId: "remote", projectId: "project", preferCached: false,
+  });
+  assert.deepEqual(children[0]?.environment, {
+    type: "host", hostId: "remote",
+    workspace: { type: "managed-worktree", baseBranch: { kind: "named", name: "refs/heads/topic" } },
+  });
+  state.defaults.model = "sol";
+  assert.equal((await start()).profile.model, "sol");
+  await kv.set("global", { provider: "pi", model: "astra", reasoning: "medium" });
+  assert.equal((await start()).profile.model, "astra");
+  await kv.set("project:project", { model: "sol" });
+  state.settings = { reasoning: "high" };
+  await start();
+  assert.deepEqual(children.map(({ model, reasoningLevel }) => [model, reasoningLevel]), [
+    ["astra", "high"], ["sol", "high"], ["astra", "medium"], ["sol", "high"],
+  ]);
+});
+
+test("an explicit Opus investigation uses the existing environment for discovery and does not persist", async (t) => {
+  const { spawn, children, queries, harness } = await setup(t);
+  const result = await spawn("investigate", ...reuse, "--override", "investigateProvider=claude-code",
+    "--override", "investigateModel=claude-opus-5-5", ...reason);
+  assert.deepEqual(result.overrides, { investigateProvider: "claude-code", investigateModel: "claude-opus-5-5" });
+  assert.equal(result.overrideReason, reason[1]);
+  assert.equal(result.environmentId, "implementation");
+  assert.deepEqual(queries[0], {
+    providerId: "claude-code", selectedModel: "claude-opus-5-5", environmentId: "implementation", preferCached: false,
+  });
+  const child = children[0]!;
+  assert.deepEqual(child.environment, { type: "reuse", environmentId: "implementation" });
+  assert.equal(child.projectId, "project");
+  assert.equal(child.parentThreadId, "supervisor");
+  assert.equal(child.parentNotifications, "auto");
+  assert.equal(child.title, "Child");
+  assert.equal(child.prompt, prompt);
+  assert.equal(child.providerId, "claude-code");
+  assert.equal(child.model, "claude-opus-5-5");
+  assert.equal(child.reasoningLevel, "high");
+  assert.equal((await spawn("investigate", ...reuse)).profile.model, "astra");
+  assert.equal(harness.inspection.sdk.callsTo("threads.updatePluginMetadata").length, 0);
+});
+
+test("review reuses the implementation environment and omits only confirmed absent levels", async (t) => {
+  const { state, spawn, run, children } = await setup(t);
+  state.settings = { reviewProvider: "pi", reviewModel: "sol", reviewReasoning: "medium" };
+  state.choices = [];
+  assert.notEqual((await run(["review", ...reuse])).exitCode, 0);
+  state.choices = ["medium", "high"];
+  const saved = await spawn("review", ...reuse);
+  assert.equal(saved.profile.reasoning, "medium");
+  assert.equal(children[0]?.reasoningLevel, "medium");
+  state.choices = [];
+  const clear = ["--override", "reviewReasoning=same", "--override-reason", "Run picker"];
+  assert.equal((await spawn("review", ...reuse, ...clear)).profile.model, "sol");
+  const inherited = await spawn("review", ...reuse, ...clear, "--override", "reviewProvider=same", "--override", "reviewModel=same");
+  assert.equal(inherited.profile.sameAsThread, true);
+  assert.equal(inherited.profile.reasoning, "");
+  assert.equal(children.length, 3);
+  for (const child of children.slice(1)) {
+    assert.equal("reasoningLevel" in child, false);
+    assert.deepEqual(child.environment, { type: "reuse", environmentId: "implementation" });
+  }
+});
+
+test("cancellation during discovery prevents launch even if discovery succeeds", async (t) => {
+  const controller = new AbortController();
+  let cancelled = false;
+  const { run, children } = await setup(t, (signal) => {
+    controller.abort();
+    cancelled = signal.aborted;
+  });
+  const result = await run(["review", ...reuse], { ...ctx, signal: controller.signal });
+  assert.equal(cancelled, true);
+  assert.notEqual(result.exitCode, 0);
+  assert.equal(children.length, 0);
+});
+
+test("a discovery exception prevents launch", async (t) => {
+  const { run, children } = await setup(t, () => { throw new Error("Discovery offline"); });
+  assert.notEqual((await run(["implement", ...worktree])).exitCode, 0);
+  assert.equal(children.length, 0);
+});
+
+test("invalid context, flags, destinations and unverified profiles never spawn", async (t) => {
+  const { state, run, children } = await setup(t);
+  const args = ["investigate", ...worktree];
+  for (const context of [{}, { ...ctx, projectId: "other" }, { ...ctx, threadId: "missing" }]) {
+    assert.notEqual((await run(args, context)).exitCode, 0);
+  }
+  for (const destination of [[], ["--machine", "remote"], ["--base-branch", "main"]]) {
+    assert.notEqual((await run(["implement", ...destination])).exitCode, 0);
+  }
+  const override = ["--override", "investigateModel=sol"];
+  for (const extra of [
+    reason, override, [...override, "--override-reason", "  "], ["--override", "model=sol", ...reason],
+    ["--override", "passes=3", ...reason], ["--model", "sol"], ["--thread", "other"], reuse,
+    ["--override", "investigateProvider=unknown", ...reason], ["--override", "investigateModel=missing", ...reason],
+    ["--override", "investigateReasoning=low", ...reason], [...override, "--override", "investigateReasoning=same", ...reason],
+  ]) assert.notEqual((await run([...args, ...extra])).exitCode, 0, extra.join(" "));
+  state.projectId = "other";
+  assert.notEqual((await run(["review", ...reuse])).exitCode, 0);
+  for (const change of [
+    { discovery: "unknown" }, { discovery: undefined, choices: [] },
+    { discovery: "known", available: false }, { available: true, error: true },
+  ]) {
+    Object.assign(state, change);
+    assert.notEqual((await run(args)).exitCode, 0);
+  }
+  assert.equal(children.length, 0);
+});

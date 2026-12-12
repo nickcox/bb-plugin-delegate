@@ -137,11 +137,11 @@ All nine profile keys default to empty. Each accepts a name of up to 120 charact
 
 **Use supervisor’s model** clears all three fields for that role. The child then uses the profile of whichever thread runs `/delegate`. An explicit saved profile doesn’t fill gaps from the supervisor. Choose a provider, a model and a reasoning level if the model offers one.
 
-Leave the reasoning level blank only if bb confirms the model has no selectable levels. In that case the picker clears any previous level. Before starting a child, the supervisor checks your model and level on the machine where the child will run, including any changes for this run. If it can’t verify your choices, it asks you what to use.
+Leave the reasoning level blank only if bb confirms the model has no selectable levels. In that case the picker clears any previous level. Before starting each child, [the spawn command](#spawn-a-child) reads the current settings and checks the exact model and level at the destination, including any changes for this run. If it can’t verify your choices, the supervisor asks you what to use.
 
 ## CLI
 
-Run these commands from a bb thread to use that thread and its project. `--project` alone targets the project without the calling thread’s overrides. Use `--thread` to select another thread. In the syntax below, replace angle brackets and their contents, and omit optional arguments in square brackets if you don’t need them.
+Run these settings commands from a bb thread to use that thread and its project. `--project` alone targets the project without the calling thread’s overrides. Use `--thread` to select another thread. In the syntax below, replace angle brackets and their contents, and omit optional arguments in square brackets if you don’t need them.
 
 ```text
 bb delegate settings [--thread <id>] [--project <id>] [--json] [--override <key=value>]...
@@ -175,7 +175,33 @@ bb delegate settings --json --override provider=pi --override model="<model-id>"
 
 Only the nine [profile keys](#models-and-reasoning) are valid with `--override`. The supervisor applies other request settings separately. A partial override of an inherited profile keeps the supervisor’s remaining defaults. `same` clears one key. Clear all three to restore inheritance. For a one-run model known to have no selectable levels, include `--override reasoning=same` alongside its provider and model to clear any previous level. Use `investigateReasoning` or `reviewReasoning` for the other roles.
 
-`profiles.implement`, `profiles.investigate` and `profiles.review` show the effective `provider`, `model`, `reasoning`, `sameAsThread` and `issue` (`null` if there’s no warning). An inherited reasoning level is empty for a model known to have no choices. `values`, `levels` and `profileIssues` still describe saved settings. Even with `issue: null`, the supervisor still checks which reasoning levels the model supports.
+`profiles.implement`, `profiles.investigate` and `profiles.review` show the effective `provider`, `model`, `reasoning`, `sameAsThread` and `issue` (`null` if there’s no warning). An inherited reasoning level is empty for a model known to have no choices. `values`, `levels` and `profileIssues` still describe saved settings. Even with `issue: null`, `spawn` still checks which reasoning levels the model supports.
+
+### Spawn a child
+
+The supervisor uses `bb delegate spawn` for `implement`, `investigate` and `review`. It always uses the calling thread as the parent, enables automatic notifications and uses that thread’s project. Each call resolves the role profile from current settings and supervisor defaults. Don’t copy model arguments from saved settings or earlier commands.
+
+For a new worktree, supply both `--machine` and `--base-branch`. To reuse an environment in the same project, supply `--environment` instead. For example, independent review uses the implementer’s environment. Pass the brief as text, not a server path. These shell examples read local files named by `$brief` and `$review_brief`:
+
+```sh
+bb delegate spawn --role implement --machine "<machine-id>" --base-branch "<base-ref>" \
+  --title "Implement: <task>" --prompt "$(cat "$brief")"
+bb delegate spawn --role review --environment "<environment-id>" \
+  --title "Review: <task>" --prompt "$(cat "$review_brief")"
+```
+
+Only an explicit request in conversation or a change in the run picker supplies overrides. Pass only the requested profile keys for that role and run, with a nonblank reason. For example, for “delegate an investigation for me using Opus 5.5”:
+
+```sh
+bb delegate spawn --role investigate --machine "<machine-id>" --base-branch "<base-ref>" \
+  --title "Investigate: <task>" --prompt "$(cat "$brief")" \
+  --override investigateProvider=claude-code --override investigateModel=claude-opus-5-5 \
+  --override-reason 'User requested Opus 5.5 for this investigation'
+```
+
+The command checks the exact model in the existing environment or on the chosen machine for a new worktree. If the provider is unavailable, discovery is inconclusive or the reasoning level is unsupported, it stops without starting a child or substituting another selection. Overrides never change saved settings.
+
+The JSON result contains `id`, `environmentId`, `role`, `profile`, `overrides` and `overrideReason`, not the brief. If `environmentId` is `null`, setup is pending. Keep the child ID and check `bb thread show <id> --json` after setup rather than starting another child.
 
 ## Task trackers
 

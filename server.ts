@@ -201,7 +201,24 @@ export default async function plugin(bb: BbPluginApi) {
     return refresh;
   }
 
-  async function checkProfile(resolved: ReturnType<typeof resolveProfile>, scope: Scope) {
+  type SpawnScope = { signal: AbortSignal } & ({ environmentId: string } | { hostId: string; projectId: string });
+
+  // providers.models has no selectedModel option in the pinned SDK. A spawn
+  // needs a fresh answer for this exact selection, not a picker catalogue.
+  async function discoverSelected(providerId: string, selectedModel: string, scope: SpawnScope) {
+    const result = await bb.sdk.system.executionOptions({
+      ...scope, providerId, selectedModel, preferCached: false,
+    });
+    if (result.modelLoadError || !result.providers.find(({ id }) => id === providerId)?.available) {
+      const destination = "environmentId" in scope ? scope.environmentId : scope.hostId;
+      throw new PluginCliError(`Cannot verify ${providerId}/${selectedModel} on ${destination}.`, {
+        code: "discovery_failed",
+      });
+    }
+    return [...result.selectedOnlyModels, ...result.models];
+  }
+
+  async function checkProfile(resolved: ReturnType<typeof resolveProfile>, scope: Scope | SpawnScope) {
     const { inheritedReasoning, ...profile } = resolved;
     const { provider, model, reasoning, sameAsThread } = profile;
     const result = (issue: string | null) => ({ ...profile, issue });
@@ -209,7 +226,9 @@ export default async function plugin(bb: BbPluginApi) {
       ? "Could not resolve the thread's own profile. Choose a provider, model and reasoning level."
       : "Choose a provider, model and reasoning level, or use the thread's own profile.";
     if (!provider || !model) return result(incomplete);
-    const catalogue = await refreshModels(provider, scope);
+    const catalogue = "signal" in scope
+      ? await discoverSelected(provider, model, scope)
+      : await refreshModels(provider, scope);
     const unverified = `${incomplete} Could not confirm that this model has no selectable reasoning levels.`;
     if (catalogue === null) return result(reasoning ? null : unverified);
     if (catalogue === "unknown") {
@@ -219,6 +238,10 @@ export default async function plugin(bb: BbPluginApi) {
     const match = catalogue.find((entry) => entry.model === model);
     if (!match) return result(`"${model}" isn't offered by "${provider}". Choose a model from the picker.`);
     const choices = match.supportedReasoningEfforts;
+    if ("signal" in scope && (match.reasoningDiscovery !== "known" || !Array.isArray(choices))) {
+      const destination = "environmentId" in scope ? scope.environmentId : scope.hostId;
+      return result(`Could not verify reasoning levels for ${provider}/${model} on ${destination}.`);
+    }
     if (match.reasoningDiscovery === "known" && choices?.length === 0) {
       // ACP supplies a default even when the model has no reasoning selector.
       if (inheritedReasoning) return { ...profile, reasoning: "", issue: null };
@@ -252,25 +275,34 @@ export default async function plugin(bb: BbPluginApi) {
     return { threadId, thread, projectId, scope, environmentId };
   }
 
-  async function view(
-    target: Awaited<ReturnType<typeof resolveTarget>>,
-    run: Overrides = {},
-  ): Promise<SettingsView> {
-    const { threadId, thread, projectId, scope } = target;
+  async function readSettings(target: Awaited<ReturnType<typeof resolveTarget>>, fresh = false) {
+    const { threadId, thread, projectId } = target;
     const levels = {
-      global: globalValues(),
+      global: fresh ? { ...DEFAULT_SETTINGS, ...readOverrides(await bb.storage.kv.get(GLOBAL_KEY)) } : globalValues(),
       project: await readProject(projectId),
       thread: await readThread(threadId),
     };
     const resolved = resolveSettings(levels);
-    const projectValues = { ...levels.global, ...levels.project };
     const options = threadId === null ? null :
-      await bb.sdk.threads.defaultExecutionOptions({ threadId }).catch(() => null);
+      await bb.sdk.threads.defaultExecutionOptions({ threadId }).catch((error) => {
+        if (fresh) throw error;
+        return null;
+      });
     const own = thread && {
       provider: thread.providerId,
       model: options?.model ?? "",
       reasoning: options?.reasoningLevel ?? "",
     };
+    return { levels, resolved, own };
+  }
+
+  async function view(
+    target: Awaited<ReturnType<typeof resolveTarget>>,
+    run: Overrides = {},
+  ): Promise<SettingsView> {
+    const { threadId, thread, projectId, scope } = target;
+    const { levels, resolved, own } = await readSettings(target);
+    const projectValues = { ...levels.global, ...levels.project };
     async function profiles(values: DelegateSettings, overrides?: Overrides) {
       async function check(role: ProfileRole) {
         const profile = resolveProfile(values, role, own, overrides);
@@ -502,6 +534,24 @@ export default async function plugin(bb: BbPluginApi) {
     return lines.join("\n");
   }
 
+  function parseOverrides(pairs: string[], role?: ProfileRole): Overrides {
+    const run: Overrides = {};
+    for (const pair of pairs) {
+      const separator = pair.indexOf("=");
+      const key = pair.slice(0, separator);
+      if (separator < 1 || !isSettingKey(key) || !isProfileKey(key) ||
+          (role && !Object.values(PROFILE_KEYS[role]).some((allowed) => key === allowed))) {
+        throw new PluginCliError(`Use --override <profile-key>=<value>${role ? ` for ${role}` : ""}.`, {
+          code: "invalid_override",
+        });
+      }
+      const parsed = parseSettingValue(key, pair.slice(separator + 1));
+      if (!parsed.ok) throw new PluginCliError(parsed.error, { code: "invalid_value" });
+      Object.assign(run, parsed.value);
+    }
+    return run;
+  }
+
   const reply = (settingsView: SettingsView, json: boolean, changedLevel?: Level) => ({
     exitCode: 0,
     stdout: json ? JSON.stringify(settingsView) : formatView(settingsView, changedLevel),
@@ -510,10 +560,82 @@ export default async function plugin(bb: BbPluginApi) {
   bb.cli.register(
     defineCli({
       name: "delegate",
-      summary: "Read and change the settings the delegate skill uses",
+      summary: "Manage Delegate settings and spawn child threads",
       description:
         "A value set for one thread takes precedence over one set for its project, which takes precedence over the value for all projects.",
       commands: {
+        spawn: cliCommand({
+          summary: "Spawn a child using this supervisor's current role profile (returns JSON)",
+          options: {
+            role: { type: "enum", required: true, values: ["implement", "investigate", "review"], description: "Child role" },
+            title: { type: "string", required: true, description: "Child thread title" },
+            prompt: { type: "string", required: true, description: "Brief text, not a filename" },
+            environment: { type: "string", description: "Existing environment ID instead of a new worktree" },
+            machine: { type: "string", description: "Machine ID for a new worktree" },
+            "base-branch": { type: "string", description: "Base ref for a new worktree" },
+            override: { type: "string", repeatable: true, description: "Explicit run-only role key=value" },
+            "override-reason": { type: "string", description: "Why this run overrides the profile (required with --override)" },
+            json: targetOptions.json,
+          },
+          async run({ options }, ctx) {
+            const { role, title, prompt, environment: environmentId, machine, "base-branch": base } = options;
+            const threadId = ctx.threadId;
+            if (!threadId || !title.trim() || !prompt.trim()) {
+              throw new PluginCliError("Spawn requires a supervisor thread, title and brief.", { code: "invalid_spawn" });
+            }
+            const overrides = parseOverrides(options.override ?? [], role);
+            const overrideReason = options["override-reason"]?.trim() || null;
+            if (Boolean(options.override?.length) !== Boolean(overrideReason) || (overrideReason?.length ?? 0) > 1000) {
+              throw new PluginCliError("Supply --override and a nonblank --override-reason (up to 1000 characters) together.", {
+                code: "invalid_override",
+              });
+            }
+            const target = await resolveTarget({ threadId, projectId: ctx.projectId });
+            const { projectId } = target;
+            if (!target.thread || !projectId) throw new Error("Cannot resolve the supervisor's project.");
+            let environment: Parameters<typeof bb.sdk.threads.spawn>[0]["environment"];
+            const signal = ctx.signal ? AbortSignal.any([ctx.signal, catalogueAbort.signal]) : catalogueAbort.signal;
+            let scope: SpawnScope;
+            if (environmentId?.trim() && machine === undefined && base === undefined) {
+              const existing = await bb.sdk.environments.get({ environmentId });
+              if (existing.projectId !== projectId || !existing.hostId) {
+                throw new PluginCliError("Expected an environment in the supervisor's project with a machine.", {
+                  code: "invalid_environment",
+                });
+              }
+              scope = { environmentId, signal };
+              environment = { type: "reuse", environmentId };
+            } else if (environmentId === undefined && machine?.trim() && base?.trim()) {
+              scope = { hostId: machine, projectId, signal };
+              environment = {
+                type: "host", hostId: machine,
+                workspace: { type: "managed-worktree", baseBranch: { kind: "named", name: base } },
+              };
+            } else {
+              throw new PluginCliError("Use either --environment or both --machine and --base-branch.", {
+                code: "invalid_environment",
+              });
+            }
+            const { resolved, own } = await readSettings(target, true);
+            signal.throwIfAborted();
+            const { issue, ...profile } = await checkProfile(
+              resolveProfile(resolved.values, role, own, overrides), scope,
+            );
+            if (issue) throw new PluginCliError(issue, { code: "invalid_profile" });
+            signal.throwIfAborted();
+            const child = await bb.sdk.threads.spawn({
+              projectId, parentThreadId: threadId, parentNotifications: "auto", title, prompt, environment,
+              providerId: profile.provider, model: profile.model,
+              ...(profile.reasoning ? { reasoningLevel: profile.reasoning } : {}),
+            });
+            return {
+              exitCode: 0,
+              stdout: JSON.stringify({
+                id: child.id, environmentId: child.environmentId ?? null, role, profile, overrides, overrideReason,
+              }),
+            };
+          },
+        }),
         settings: cliCommand({
           summary: "Show the settings that apply to a thread or project",
           options: {
@@ -524,19 +646,10 @@ export default async function plugin(bb: BbPluginApi) {
             },
           },
           async run({ options }, ctx) {
-            const run: Overrides = {};
-            for (const pair of options.override ?? []) {
-              const separator = pair.indexOf("=");
-              const key = pair.slice(0, separator);
-              if (!options.json || separator < 1 || !isSettingKey(key) || !isProfileKey(key)) {
-                throw new PluginCliError("Use --json and --override <profile-key>=<value>.", {
-                  code: "invalid_override",
-                });
-              }
-              const parsed = parseSettingValue(key, pair.slice(separator + 1));
-              if (!parsed.ok) throw new PluginCliError(parsed.error, { code: "invalid_value" });
-              Object.assign(run, parsed.value);
+            if (!options.json && options.override?.length) {
+              throw new PluginCliError("Use --json and --override <profile-key>=<value>.", { code: "invalid_override" });
             }
+            const run = parseOverrides(options.override ?? []);
             const target = await resolveTarget(cliTarget(options, ctx));
             return reply(await view(target, run), options.json);
           },
