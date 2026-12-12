@@ -3,7 +3,8 @@ import test from "node:test";
 import { createFakePluginHost, makeThreadResponse } from "@get-bb/plugin-sdk/testing";
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import plugin from "../server.ts";
-import type { Discovery, TaskScope } from "../task-discovery.ts";
+import type { TaskScope } from "../task-discovery.ts";
+import type { Discovery } from "../task-results.ts";
 
 const projectId = "proj_a";
 const thread = { kind: "thread", threadId: "thr_a", environmentId: "env_a" } as const;
@@ -18,7 +19,10 @@ const page = { tasks: [task], nextCursor: null };
 type Call = Parameters<BbPluginApi["sdk"]["plugins"]["callRpc"]>[0];
 
 async function setup(t: test.TestContext) {
-  const { bb, harness } = createFakePluginHost({ pluginId: "delegate", agentSkillIds: ["delegate", "catch-up"] });
+  const machine = { reply: (): unknown => ({ tracker: "bb-tasks" }) };
+  const { bb, harness } = createFakePluginHost({ pluginId: "delegate", agentSkillIds: ["delegate", "catch-up"],
+    experimental_callHostRpc: () => machine.reply(),
+  });
   t.after(() => harness.lifecycle.dispose());
   await plugin(bb);
   const sdk = harness.inspection.sdk;
@@ -29,7 +33,6 @@ async function setup(t: test.TestContext) {
     { hostId: "other", path: "/other" }, { hostId: "primary", path: "/main" },
   ] }));
   sdk.stub("system.config", () => ({ primaryHostId: "primary" }));
-  sdk.stub("hosts.pathsExist", ({ paths }: { paths: string[] }) => ({ existence: { [paths[0]]: true, [paths[1]]: false } }));
   const calls: Call[] = [];
   const services = {
     projects: (): unknown => ({ projects: [
@@ -42,12 +45,13 @@ async function setup(t: test.TestContext) {
     const response = call.method === "listProjects" ? services.projects() : services.tasks(call.input);
     return call.outputSchema.parse(await response);
   });
-  const discover = (input: unknown = scope) => harness.behavior.callRpc("task_discover", input) as Promise<Discovery>;
-  return { sdk, calls, services, discover };
+  const discover = (input: unknown = scope, signal?: AbortSignal) =>
+    harness.behavior.callRpc("task_discover", input, { signal }) as Promise<Discovery>;
+  return { sdk, calls, services, discover, machine, hostCalls: harness.inspection.experimental_hostRpcCalls };
 }
 
 test("auto checks the remote thread and pages the linked Tasks project with unchanged open filters", async t => {
-  const { sdk, calls, services, discover } = await setup(t);
+  const { hostCalls, calls, services, discover } = await setup(t);
   services.tasks = input => input && typeof input === "object" && "cursor" in input
     ? { tasks: [{ ...task, key: "DOC-2", status: "in_review" }], nextCursor: null }
     : { ...page, nextCursor: "more" };
@@ -60,9 +64,8 @@ test("auto checks the remote thread and pages the linked Tasks project with unch
     ["tasks", "listProjects", {}], ["tasks", "listTasks", filters], ["tasks", "listTasks", { ...filters, cursor: "more" }],
   ]);
   assert.ok(calls.every(call => call.signal instanceof AbortSignal));
-  assert.deepEqual(sdk.callsTo("hosts.pathsExist"), [[{
-    hostId: "remote", paths: ["/work/", "/work/.taskmd.yaml"], signal: calls[0].signal,
-  }]]);
+  assert.deepEqual(hostCalls, [{ method: "taskmd", input: { root: "/work/", auto: true, checkOnly: false },
+    hostId: "remote", signal: calls[0].signal, timeoutMs: 15000 }]);
 });
 
 test("selection checks only re-read project links and reject removed, ambiguous or replaced links", async t => {
@@ -124,37 +127,76 @@ test("missing and ambiguous links never list tasks; service failures and incompa
 });
 
 test("selected, primary and reused workspaces route auto detection to their own checkout", async t => {
-  const { sdk, discover } = await setup(t);
+  const { sdk, discover, hostCalls } = await setup(t);
   for (const workspace of [{ kind: "checkout", hostId: "other" }, { kind: "checkout" }, { kind: "reuse", environmentId: "tree" }]) {
     assert.ok("tasks" in await discover({ ...scope, workspace }));
   }
-  assert.deepEqual(sdk.callsTo("hosts.pathsExist").map(([args]) => {
-    const { hostId, paths } = args as { hostId: string; paths: string[] };
-    return [hostId, paths];
-  }), [
-    ["other", ["/other", "/other/.taskmd.yaml"]], ["primary", ["/main", "/main/.taskmd.yaml"]],
-    ["remote", ["/work/", "/work/.taskmd.yaml"]],
+  assert.deepEqual(hostCalls.map(({ hostId, input }) => [hostId, input]), [
+    ["other", { root: "/other", auto: true, checkOnly: false }],
+    ["primary", { root: "/main", auto: true, checkOnly: false }],
+    ["remote", { root: "/work/", auto: true, checkOnly: false }],
   ]);
   assert.equal(sdk.callsTo("threads.get").length, 0);
 });
 
+test("current and reused worktrees use only this project's same-machine source and recheck its identity", async t => {
+  const { sdk, machine, hostCalls, discover, calls } = await setup(t);
+  const environment = { projectId, status: "ready", hostId: "remote", path: "/tree", isWorktree: true };
+  sdk.stub("environments.get", () => environment);
+  const sources = [{ hostId: "primary", path: "/wrong" }];
+  sdk.stub("projects.get", () => ({ id: projectId, sources }));
+  await discover(explicit);
+  assert.equal(hostCalls.length, 0);
+  await discover();
+  assert.deepEqual(hostCalls.at(-1)?.input, { root: "/tree", auto: true, checkOnly: false });
+  sources.push({ hostId: "remote", path: "/original" });
+  environment.isWorktree = false;
+  await discover();
+  assert.deepEqual(hostCalls.at(-1)?.input, { root: "/tree", auto: true, checkOnly: false });
+  environment.isWorktree = true;
+  calls.length = 0;
+  machine.reply = () => ({ tracker: "taskmd", root: sources[1].path, mainCheckout: true,
+    tasks: [{ id: "001" }], truncated: false });
+  for (const workspace of [thread, { kind: "reuse", environmentId: "tree" }]) {
+    sources[1].path = "/original";
+    const input = { ...scope, workspace };
+    const result = await discover(input);
+    assert.ok("tasks" in result && result.mainCheckout);
+    assert.doesNotMatch(JSON.stringify(result), /original|tree/);
+    assert.equal(hostCalls.at(-1)?.hostId, "remote");
+    assert.deepEqual(hostCalls.at(-1)?.input, { root: "/tree", checkoutRoot: "/original", auto: true, checkOnly: false });
+    sources[1].path = "/changed";
+    assert.ok("message" in await discover({ ...input, expectedTrackerProjectId: result.trackerProjectId }));
+    assert.deepEqual(hostCalls.at(-1)?.input, { root: "/tree", checkoutRoot: "/changed", auto: true, checkOnly: true });
+  }
+  const forced = { ...scope, tracker: "taskmd", override: true };
+  const selected = await discover(forced);
+  assert.ok("tasks" in selected && selected.mainCheckout);
+  assert.deepEqual(hostCalls.at(-1)?.input, { root: "/tree", checkoutRoot: "/changed", auto: false, checkOnly: false });
+  machine.reply = () => ({ tracker: "taskmd", root: "/tree", tasks: [], truncated: false });
+  assert.ok("message" in await discover({ ...forced, expectedTrackerProjectId: selected.trackerProjectId }));
+  assert.equal(calls.length, 0);
+  assert.equal(sdk.callsTo("system.config").length, 0);
+  await assert.rejects(discover({ ...scope, checkoutRoot: "/client" }));
+});
+
 test("auto never switches to Tasks on taskmd, failed detection or an unavailable custom folder", async t => {
-  const { sdk, calls, discover } = await setup(t);
+  const { machine, hostCalls, calls, discover } = await setup(t);
   assert.ok("message" in await discover({ ...scope, workspace: { kind: "unavailable" } }));
-  assert.equal(sdk.callsTo("hosts.pathsExist").length, 0);
-  for (const existence of [{ "/work/": true, "/work/.taskmd.yaml": true }, {}, { "/work/": false, "/work/.taskmd.yaml": false }]) {
-    sdk.stub("hosts.pathsExist", () => ({ existence }));
+  assert.equal(hostCalls.length, 0);
+  for (const reply of [{ error: "missing" }, {}, { error: "workspace" }]) {
+    machine.reply = () => reply;
     assert.ok("message" in await discover());
   }
-  sdk.stub("hosts.pathsExist", () => { throw Error("offline"); });
+  machine.reply = () => { throw Error("offline"); };
   assert.ok("message" in await discover());
   assert.equal(calls.length, 0);
   assert.ok("tasks" in await discover({ ...explicit, workspace: { kind: "unavailable" } }));
-  assert.equal(sdk.callsTo("hosts.pathsExist").length, 4);
+  assert.equal(hostCalls.length, 4);
 });
 
 test("saved tracker, one-run overrides, moved threads and invalid scopes", async t => {
-  const { sdk, discover, calls, services } = await setup(t);
+  const { sdk, discover, calls, services, hostCalls } = await setup(t);
   sdk.stub("threads.getPluginMetadata", () => ({ settings: { tracker: "taskmd" } }));
   assert.ok("message" in await discover());
   for (const workspace of [{ ...thread, environmentId: "old" }, { kind: "reuse", environmentId: "env_a" }]) {
@@ -167,11 +209,52 @@ test("saved tracker, one-run overrides, moved threads and invalid scopes", async
   assert.ok("tasks" in await discover(explicit));
   sdk.stub("threads.getPluginMetadata", () => ({ settings: { tracker: "bb-tasks" } }));
   assert.ok("tasks" in await discover({ ...explicit, override: false }));
-  assert.equal(sdk.callsTo("hosts.pathsExist").length, 0);
+  assert.equal(hostCalls.length, 0);
   services.tasks = () => {
     sdk.stub("threads.get", () => makeThreadResponse({ projectId, environmentId: "changed" }));
     return page;
   };
   assert.ok("message" in await discover(explicit));
   assert.ok("message" in await discover({ ...explicit, expectedTrackerProjectId: linked.id }));
+});
+
+test("cancelling discovery aborts the outstanding machine call", async t => {
+  const { machine, hostCalls, discover } = await setup(t);
+  const caller = new AbortController();
+  machine.reply = () => {
+    caller.abort();
+    return { error: "cancelled" };
+  };
+  await discover(scope, caller.signal);
+  assert.equal(hostCalls.length, 1);
+  assert.equal(hostCalls[0].signal?.aborted, true);
+});
+
+test("taskmd checks the resolved checkout on send without listing or switching trackers", async t => {
+  const { machine, hostCalls, calls, discover, sdk } = await setup(t);
+  const result = { tracker: "taskmd", root: "/canonical", tasks: [{ id: "001", content: "private" }], truncated: false };
+  machine.reply = () => result;
+  for (const input of [scope, { ...scope, tracker: "taskmd", override: true }]) {
+    const listing = await discover(input);
+    assert.ok("tasks" in listing);
+    assert.deepEqual(listing.tasks, [{ id: "001" }]);
+    assert.doesNotMatch(JSON.stringify(listing), /canonical/);
+    const auto = input.tracker === "auto";
+    assert.deepEqual(hostCalls.at(-1)?.input, { root: "/work/", auto, checkOnly: false });
+    const check = { ...input, expectedTrackerProjectId: listing.trackerProjectId };
+    assert.ok("tasks" in await discover(check));
+    assert.deepEqual(hostCalls.at(-1)?.input, { root: "/work/", auto, checkOnly: true });
+    machine.reply = () => ({ ...result, root: "/other" });
+    assert.ok("message" in await discover(check));
+    machine.reply = () => ({ tracker: "bb-tasks" });
+    assert.ok("message" in await discover(check));
+    machine.reply = () => result;
+    assert.ok("message" in await discover({ ...input, expectedTrackerProjectId: linked.id }));
+  }
+  assert.equal(calls.length, 0);
+  machine.reply = () => {
+    sdk.stub("threads.get", () => makeThreadResponse({ projectId, environmentId: "moved" }));
+    return result;
+  };
+  assert.ok("message" in await discover());
 });

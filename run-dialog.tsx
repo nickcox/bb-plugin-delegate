@@ -133,6 +133,14 @@ function RunDialog({ target }: { target: RunDialogTarget }) {
   );
 }
 
+function trackerProblem(tracker: Overrides["tracker"], guide: string) {
+  if (tracker === "none") return "Choose a task tracker or change the task source.";
+  if (tracker === "custom" && !guide.trim()) {
+    return "Save a custom tracker guide in Delegate settings or choose another tracker.";
+  }
+  return null;
+}
+
 function DelegateForm({ composer, onClose }: {
   composer: PluginComposerApi;
   onClose: () => void;
@@ -165,11 +173,14 @@ function DelegateForm({ composer, onClose }: {
   const checking = useRef<AbortController | null>(null);
   // Cancel before the next form can use an answer for the previous request.
   useLayoutEffect(() => () => checking.current?.abort(),
-    [workspace, source, fileInput, task.value, instructions, kind, run, settings, editing, composer.draft]);
+    [workspace, source, fileInput, task.value, task.selection, instructions, kind, run, settings, editing, composer.draft]);
   if (settings === null || target === null) {
     return <LoadStatus error={error} retry={refetch} />;
   }
-  const problem = source === "file" && "unavailable" in workspace ? workspace.hint : checkDelegateRequest({
+  const sourceProblem = source === "task"
+    ? trackerProblem(run.tracker ?? settings.values.tracker, settings.values.trackerGuide)
+    : source === "file" && "unavailable" in workspace ? workspace.hint : null;
+  const problem = sourceProblem ?? checkDelegateRequest({
     source,
     reference,
     draft: composer.text,
@@ -190,12 +201,12 @@ function DelegateForm({ composer, onClose }: {
         const controller = new AbortController();
         checking.current = controller;
         if (source === "file") await validateMarkdownFile(sdk, workspace, reference, controller.signal);
-        else await task.checkSelection();
+        else await task.checkSelection(controller.signal);
         if (controller.signal.aborted || fileScope(composer) !== scope) return;
         checking.current = null;
       }
       await sendDelegate(composer, {
-        settingsText: runArguments(settings.values, run, kind, source),
+        settingsText: runArguments(settings.values, run, kind, source, task.selectedTracker),
         kind,
         source,
         reference,

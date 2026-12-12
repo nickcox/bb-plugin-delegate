@@ -22,7 +22,8 @@ export function runFields(kind: TaskKind, review: DelegateSettings["review"], so
   ] as const;
 }
 
-export function runArguments(saved: DelegateSettings, run: Overrides, kind: TaskKind, source?: TaskSource) {
+export function runArguments(saved: DelegateSettings, run: Overrides, kind: TaskKind, source?: TaskSource,
+  selectedTracker?: "bb-tasks" | "taskmd") {
   const fields = runFields(kind, run.review ?? saved.review, source);
   const keys = fields.flatMap((field) => {
     if (field === "implement" || field === "investigate" || field === "reviewer") {
@@ -30,7 +31,14 @@ export function runArguments(saved: DelegateSettings, run: Overrides, kind: Task
     }
     return [field];
   });
-  return buildDelegateArguments(saved, Object.fromEntries(keys.map((key) => [key, run[key]])), "");
+  const overrides = Object.fromEntries(keys.map((key) => [key, run[key]]));
+  // A selected ID must keep its tracker even if saved settings match now or
+  // a new worktree would detect another tracker. Manual input uses normal overrides.
+  if (source === "task" && selectedTracker) {
+    delete overrides.tracker;
+    return buildDelegateArguments(saved, overrides, `tracker=${selectedTracker}`);
+  }
+  return buildDelegateArguments(saved, overrides, "");
 }
 
 type Composer = Pick<PluginComposerApi,

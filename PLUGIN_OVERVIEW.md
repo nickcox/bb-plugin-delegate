@@ -14,7 +14,7 @@ The delegation policy gives the agent instructions, not enforced permissions. Ev
 
 ## Task trackers
 
-Delegate can read a task by ID, pick ready work with `task=next`, or pick ready work under a goal with `task=next:<goal-id>`. It supports bb Tasks and taskmd. Set `tracker` in the **Planning and tasks** section: `auto` uses taskmd if the repository root contains `.taskmd.yaml`, or bb Tasks otherwise. Use `trackerUpdates` to allow or disallow updates. By default, the supervisor writes to bb Tasks and leaves file-based trackers unchanged.
+Delegate can read a task by ID, pick ready work with `task=next`, or pick ready work under a goal with `task=next:<goal-id>`. It supports bb Tasks and taskmd. Set `tracker` in the **Planning and tasks** section: `auto` checks for `.taskmd.yaml` in the workspace first. In a bb Git worktree it also checks the project checkout on that machine if the file is missing. It uses bb Tasks if neither has the file. Use `trackerUpdates` to allow or disallow updates. By default, the supervisor writes to bb Tasks and leaves file-based trackers unchanged.
 
 For another tracker, set `tracker=custom` and give `trackerGuide` the path to a Markdown adapter that describes the tracker commands. The [user guide](docs/guide.md#custom-adapters) shows the required headings and an example.
 

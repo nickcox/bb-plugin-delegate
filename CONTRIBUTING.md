@@ -14,7 +14,7 @@ bb plugin build
 git diff --check
 ```
 
-`npm ci` installs the locked dependencies. The tests use `node:test` and a fake bb host. `bb plugin build` writes the server and app bundles to `dist/`. A successful build doesn’t verify the rendered UI. Follow the [offline regression checklist](REGRESSION.md) for the CLI, skills and composer. Those checks don’t require a live install.
+`npm ci` installs the locked dependencies. The tests use `node:test` and a fake bb host. `bb plugin build` writes the server, host and app bundles to `dist/`. A successful build doesn’t verify the rendered UI. Follow the [offline regression checklist](REGRESSION.md) for the CLI, skills and composer. Those checks don’t require a live install.
 
 ## Try a local build
 
@@ -38,6 +38,7 @@ bb plugin reload delegate
 | [package.json](package.json) | Plugin metadata, entry points, skill directory, SDK pin and scripts |
 | [settings.ts](settings.ts) | Shared defaults, validation, precedence, profiles, policy instructions and request text |
 | [server.ts](server.ts) | Storage, model checks, RPC methods, CLI commands and instructions for top-level threads |
+| [task-discovery.ts](task-discovery.ts), [host.ts](host.ts), [taskmd.ts](taskmd.ts) | Resolve the tracker and workspace on the server, then check the folder and list taskmd tasks on the selected machine |
 | [app.tsx](app.tsx) | Registration of the settings page, thread context row, overlays and composer controls |
 | [settings-surfaces.tsx](settings-surfaces.tsx), [run-dialog.tsx](run-dialog.tsx) | Saved settings and one-run composer dialog respectively |
 | [fields.tsx](fields.tsx), [use-delegate-settings.ts](use-delegate-settings.ts), [latest-result.ts](latest-result.ts) | Shared fields, RPC updates and handling of overlapping requests |

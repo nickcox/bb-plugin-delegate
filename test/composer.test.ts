@@ -116,6 +116,13 @@ test("the one-run tracker choice applies only to the task source", () => {
   assert.equal(runArguments(DEFAULT_SETTINGS, run, "investigate", "task"), "tracker=bb-tasks");
   assert.equal(runArguments(DEFAULT_SETTINGS, run, "implement"), "");
   assert.equal(runArguments({ ...DEFAULT_SETTINGS, ...run }, run, "auto", "task"), "");
+  for (const tracker of ["bb-tasks", "taskmd"] as const) {
+    const saved = { ...DEFAULT_SETTINGS, tracker };
+    assert.equal(runArguments(saved, {}, "auto", "task", tracker), `tracker=${tracker}`);
+    assert.equal(runArguments(saved, { tracker: "auto" }, "auto", "task", tracker), `tracker=${tracker}`);
+    assert.equal(runArguments(DEFAULT_SETTINGS, { tracker }, "auto", "task", tracker), `tracker=${tracker}`);
+    assert.equal(runArguments(saved, run, "auto", "file", tracker), "");
+  }
 });
 
 test("the shared send path guards active turns before replacement and again before submit", async () => {

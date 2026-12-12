@@ -12,7 +12,9 @@ import {
   type BbPluginApi,
 } from "@get-bb/plugin-sdk";
 import { z } from "zod";
-import { discoverTasks, discoverySchema, discoveryInput } from "./task-discovery.ts";
+import { hostContract } from "./taskmd-contract.ts";
+import { discoverTasks, discoveryInput } from "./task-discovery.ts";
+import { discoverySchema } from "./task-results.ts";
 import {
   DEFAULT_SETTINGS,
   PROFILE_KEYS,
@@ -401,6 +403,7 @@ export default async function plugin(bb: BbPluginApi) {
     };
   });
 
+  const host = bb.hosts.experimental_client({ contract: hostContract });
   bb.rpc.register(rpcContract, {
     settings_get: async (target) => view(await resolveTarget(target)),
     task_discover: async (input, context) => {
@@ -417,7 +420,7 @@ export default async function plugin(bb: BbPluginApi) {
         });
         return values.tracker === input.tracker;
       };
-      return discoverTasks(bb.sdk, input, context.experimental_signal, current);
+      return discoverTasks(bb.sdk, host, input, context.experimental_signal, current);
     },
     profile_pick: async ({ provider, model, reasoning, expectedEnvironmentId, ...target }) => {
       const { scope, environmentId } = await resolveTarget(target);

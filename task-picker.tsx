@@ -1,7 +1,8 @@
-import { useMemo, useState } from "react";
-import { useRpc } from "@get-bb/plugin-sdk/app";
-import type { rpcContract, SettingsView } from "./server.ts";
-import type { Discovery, TaskScope } from "./task-discovery.ts";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useSdk } from "@get-bb/plugin-sdk/app";
+import type { SettingsView } from "./server.ts";
+import type { TaskScope } from "./task-discovery.ts";
+import { discoverySchema, type Discovery } from "./task-results.ts";
 import type { Workspace } from "./markdown-files.ts";
 import type { Overrides } from "./settings.ts";
 import { Picker } from "./picker.tsx";
@@ -10,7 +11,7 @@ import { cn } from "@/lib/utils";
 
 function taskScope(settings: SettingsView | null, workspace: Workspace, override: Overrides["tracker"]): TaskScope | null {
   const tracker = override ?? settings?.values.tracker;
-  if (!settings?.projectId || (tracker !== "auto" && tracker !== "bb-tasks")) return null;
+  if (!settings?.projectId || (tracker !== "auto" && tracker !== "bb-tasks" && tracker !== "taskmd")) return null;
   const { threadId, projectId, environmentId } = settings;
   return {
     projectId, tracker, override: override !== undefined && override !== settings.values.tracker,
@@ -25,10 +26,15 @@ function taskScope(settings: SettingsView | null, workspace: Workspace, override
 // selection from a previous workspace, even if the user switches back.
 export function useTaskPicker(settings: SettingsView | null, workspace: Workspace, fileScope: string,
   override: Overrides["tracker"]) {
-  const rpc = useRpc<typeof rpcContract>();
+  const sdk = useSdk();
+  function discover(input: TaskScope & { expectedTrackerProjectId?: string }, signal: AbortSignal) {
+    return sdk.plugins.callRpc({ pluginId: "delegate", method: "task_discover", input, signal, outputSchema: discoverySchema });
+  }
   const scope = taskScope(settings, workspace, override);
   const key = JSON.stringify([fileScope, scope]);
   const token = useMemo(() => Symbol(), [key]);
+  const listing = useRef<AbortController | null>(null);
+  useLayoutEffect(() => () => listing.current?.abort(), [token]);
   const [entry, setEntry] = useState<{
     value: string; selected?: { token: symbol; trackerProjectId: string };
   }>({ value: "" });
@@ -39,22 +45,30 @@ export function useTaskPicker(settings: SettingsView | null, workspace: Workspac
     ? entry.value : "";
   async function load() {
     if (!scope) return;
+    listing.current?.abort();
+    const controller = new AbortController();
+    listing.current = controller;
     const request = { token };
     setCache(request);
     let result: Discovery;
     try {
-      result = await rpc.call("task_discover", scope);
+      result = await discover(scope, controller.signal);
     } catch {
       result = { message: "Could not load tasks. Enter an ID or selector.", retry: true };
     }
+    if (controller.signal.aborted) return;
+    listing.current = null;
     setCache(previous => previous === request ? { token, result } : previous);
-    if (entry.selected?.token === token && ("message" in result || result.trackerProjectId !== entry.selected.trackerProjectId)) {
+    if (entry.selected?.token === token && ("message" in result ||
+        result.trackerProjectId !== entry.selected.trackerProjectId || !result.tasks.some(task => task.id === entry.value))) {
       setEntry(previous => previous === entry ? { value: "" } : previous);
     }
   }
-  async function checkSelection() {
+  async function checkSelection(signal: AbortSignal) {
     if (!scope || entry.selected?.token !== token) return;
-    const result = await rpc.call("task_discover", { ...scope, expectedTrackerProjectId: entry.selected.trackerProjectId });
+    const expectedTrackerProjectId = entry.selected.trackerProjectId;
+    const result = await discover({ ...scope, expectedTrackerProjectId }, signal);
+    if (signal.aborted) return;
     if ("message" in result) {
       setEntry(previous => previous === entry ? { value: "" } : previous);
       setCache(previous => previous === current ? { token, result } : previous);
@@ -63,6 +77,10 @@ export function useTaskPicker(settings: SettingsView | null, workspace: Workspac
   }
   return {
     key, value, scope, checkSelection, list, result: current?.result,
+    selection: entry.selected,
+    selectedTracker: entry.selected?.token === token && list
+      ? list.trackerProjectId.startsWith("taskmd:") ? "taskmd" as const : "bb-tasks" as const
+      : undefined,
     open: () => { if (!current) void load(); }, refresh: load,
     change: (value: string) => setEntry({ value }),
     choose: (value: string) => {
@@ -88,10 +106,12 @@ export function TaskPicker({ picker, onEdit }: { picker: ReturnType<typeof useTa
     : result.truncated ? `Matches: ${items.length}. Searching only the first ${result.tasks.length} open tasks.`
     : !result.tasks.length ? "No open tasks." : !items.length ? "No matching tasks."
     : items.length === 1 ? "1 task" : `${items.length} tasks`;
-  const checkout = scope.tracker === "auto" && scope.workspace.kind === "checkout";
+  const checkout = scope.tracker !== "bb-tasks" && scope.workspace.kind === "checkout";
+  const location = list?.mainCheckout ? " Using the project checkout on this machine for tasks."
+    : checkout ? " Checking the project checkout. A new workspace may differ." : "";
   return (
     <Picker label={label} listLabel="Open tasks" placeholder="Search by key or title, or enter an ID"
-      hint={`Or enter next or next:<goal-id>.${checkout ? " Detecting the tracker in the project checkout. A new workspace may differ." : ""}`}
+      hint={`Or enter next or next:<goal-id>.${location}`}
       value={value} onChange={change} onChoose={task => { onEdit(); picker.choose(task.id); }} onOpen={picker.open}
       items={items} itemKey={task => task.id} render={task => (
         <>

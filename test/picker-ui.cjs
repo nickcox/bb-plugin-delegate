@@ -147,23 +147,36 @@ test("Markdown and task pickers in the run dialog", async t => {
   let changed = false;
   let linked = "original";
   const checks = [];
+  let savedTracker = "auto", trackerGuide = "";
+  let listingSignal, checkSignal, pendingCheck;
   global.rpc.call = async (method, args) => {
     if (method === "settings_get") return {
       environmentId: args.threadId ? "e" : null, threadId: args.threadId ?? null, projectId: args.projectId ?? "p",
-      values: DEFAULT_SETTINGS,
+      values: { ...DEFAULT_SETTINGS, tracker: savedTracker, trackerGuide },
       profiles: { implement: { issue: null }, investigate: { issue: null }, review: { issue: null } },
     };
+    assert.fail(method);
+  };
+  global.sdk.plugins = { callRpc: async ({ pluginId, method, input, signal, outputSchema }) => {
+    assert.equal(pluginId, "delegate");
     assert.equal(method, "task_discover");
+    assert.ok(signal instanceof AbortSignal && !signal.aborted);
+    return outputSchema.parse(await discover(input, signal));
+  } };
+  async function discover(args, signal) {
     if (args.expectedTrackerProjectId) {
+      checkSignal = signal;
       checks.push(args.expectedTrackerProjectId);
+      if (pendingCheck) await pendingCheck.promise;
       if (changed) return { message: "Workspace changed", retry: false };
       if (args.expectedTrackerProjectId !== linked) return { message: "Link changed", retry: true };
       return { trackerProjectId: linked, tasks: [], truncated: false };
     }
+    listingSignal = signal;
     calls.push(args);
     if (!linked) return { message: "No linked project", retry: true };
     return { trackerProjectId: linked, ...await response() };
-  };
+  }
   const field = () => screen.getByLabelText("Task ID or selector");
   const openTasks = async () => {
     await waitFor(() => assert.equal(screen.queryByRole("dialog"), null));
@@ -202,7 +215,7 @@ test("Markdown and task pickers in the run dialog", async t => {
   await user.click(field());
   await user.click(await screen.findByRole("option", { name: /DOC-12/ }));
   await send();
-  await waitFor(() => assert.equal(sent[1], "/delegate task=DOC-12\n\nExtra instructions:\ndraft"));
+  await waitFor(() => assert.equal(sent[1], "/delegate tracker=bb-tasks task=DOC-12\n\nExtra instructions:\ndraft"));
 
   await openTasks();
   await user.click(field());
@@ -221,10 +234,16 @@ test("Markdown and task pickers in the run dialog", async t => {
   await user.selectOptions(tracker, "taskmd");
   assert.equal(field().value, "");
   const before = calls.length;
+  response = async () => ({ message: "Install taskmd", retry: true });
   await user.type(field(), "unknown");
-  assert.equal(calls.length, before);
+  await screen.findByText("Install taskmd");
+  assert.equal(calls.length, before + 1);
+  assert.equal(calls.at(-1).tracker, "taskmd");
+  await user.selectOptions(tracker, "custom");
+  await user.type(field(), "-manual");
+  assert.equal(calls.length, before + 1);
   await user.selectOptions(tracker, "bb-tasks");
-  assert.equal(field().value, "unknown");
+  assert.equal(field().value, "unknown-manual");
   response = async () => ({ message: "No linked project", retry: true });
   await user.clear(field());
   await user.paste("next:DOC-12");
@@ -247,7 +266,9 @@ test("Markdown and task pickers in the run dialog", async t => {
     root.render(require("react").createElement(RunDialogOverlay));
     await waitFor(() => assert.notEqual(field(), previous));
   };
+  const oldListing = listingSignal;
   await move("current");
+  assert.ok(oldListing.aborted);
   response = async () => ({ tasks: [tasks[1]], truncated: false });
   await user.click(field());
   assert.deepEqual(calls.at(-1).workspace, { kind: "reuse", environmentId: "current" });
@@ -300,4 +321,122 @@ test("Markdown and task pickers in the run dialog", async t => {
       await waitFor(() => assert.equal(sent.length, sentCount + 1));
     }
   }
+
+  const taskmd = `taskmd:${"a".repeat(64)}`;
+  linked = taskmd;
+  const synthetic = async () => ({ tasks: [{ id: "001", title: "Synthetic task", status: "pending" }], truncated: false });
+  response = synthetic;
+  await openTasks();
+  await user.selectOptions(screen.getByLabelText("Task tracker"), "taskmd");
+  await user.click(field());
+  await user.click(await screen.findByRole("option", { name: /001.*Synthetic task/ }));
+  await user.click(field());
+  response = async () => ({ tasks: [], truncated: false });
+  await user.click(screen.getByText("Refresh"));
+  await screen.findByText("No open tasks.");
+  assert.equal(field().value, "");
+  response = async () => ({ message: "Install taskmd", retry: true });
+  await user.click(screen.getByText("Refresh"));
+  await screen.findByText("Install taskmd");
+  await user.type(field(), "next:001");
+  const manual = sent.length;
+  await send();
+  await waitFor(() => assert.equal(sent[manual], "/delegate tracker=taskmd task=next:001\n\nExtra instructions:\ndraft"));
+
+  response = async () => ({ ...await synthetic(), mainCheckout: true });
+  for (const changeTracker of [true, false]) {
+    linked = taskmd;
+    await openTasks();
+    const count = calls.length;
+    const sentCount = sent.length;
+    await user.type(field(), "synthetic");
+    await screen.findByText(/Using the project checkout on this machine for tasks/);
+    await user.click(await screen.findByRole("option", { name: /001.*Synthetic task/ }));
+    if (changeTracker) linked = "bb-project";
+    await send();
+    if (changeTracker) {
+      await screen.findByText("Link changed");
+      assert.equal(field().value, "");
+      assert.equal(sent.length, sentCount);
+      await user.click(screen.getByRole("button", { name: "Cancel" }));
+    } else {
+      await waitFor(() => assert.equal(sent[sentCount], "/delegate tracker=taskmd task=001\n\nExtra instructions:\ndraft"));
+    }
+    assert.equal(checks.at(-1), taskmd);
+    assert.equal(calls.length, count + 1);
+  }
+
+  savedTracker = "taskmd";
+  response = async () => ({ tasks: [{ id: "Makefile" }], truncated: false });
+  await openTasks();
+  await user.click(field());
+  await user.click(await screen.findByRole("option", { name: "Makefile" }));
+  await send();
+  await waitFor(() => assert.equal(sent.at(-1), "/delegate tracker=taskmd task=Makefile\n\nExtra instructions:\ndraft"));
+
+  await openTasks();
+  await user.click(field());
+  await user.click(await screen.findByRole("option", { name: "Makefile" }));
+  pendingCheck = Promise.withResolvers();
+  const previousCheck = checkSignal;
+  const beforeCheck = sent.length;
+  await send();
+  await waitFor(() => assert.notEqual(checkSignal, previousCheck));
+  await move("changed-during-check");
+  assert.ok(checkSignal.aborted);
+  pendingCheck.resolve();
+  const pendingListing = Promise.withResolvers();
+  response = () => pendingListing.promise;
+  await user.click(field());
+  const first = listingSignal;
+  await user.selectOptions(screen.getByLabelText("Task tracker"), "bb-tasks");
+  assert.ok(first.aborted);
+  await user.click(field());
+  const second = listingSignal;
+  assert.ok(!second.aborted);
+  await user.click(screen.getByRole("button", { name: "Cancel" }));
+  await waitFor(() => assert.ok(second.aborted));
+  pendingListing.resolve({ tasks, truncated: false });
+  assert.equal(sent.length, beforeCheck);
+
+  const disabled = () => screen.getByRole("button", { name: "Delegate" }).disabled;
+  const selectTracker = value => user.selectOptions(screen.getByLabelText("Task tracker"), value);
+  const noTracker = /Choose a task tracker or change the task source/;
+  const missingGuide = /Save a custom tracker guide/;
+  savedTracker = "none";
+  await openTasks();
+  await user.type(field(), "DOC-12");
+  await screen.findByText(noTracker);
+  assert.ok(disabled());
+  await selectTracker("custom");
+  await screen.findByText(missingGuide);
+  assert.ok(disabled());
+  await selectTracker("bb-tasks");
+  assert.equal(field().value, "DOC-12");
+  assert.ok(!disabled());
+  await send();
+  await waitFor(() => assert.equal(sent.at(-1), "/delegate tracker=bb-tasks task=DOC-12\n\nExtra instructions:\ndraft"));
+
+  savedTracker = "custom";
+  trackerGuide = "   ";
+  await openTasks();
+  await user.type(field(), "next");
+  await screen.findByText(missingGuide);
+  assert.ok(disabled());
+  await selectTracker("none");
+  await screen.findByText(noTracker);
+  assert.ok(disabled());
+  await user.selectOptions(screen.getByLabelText("Task"), "composer");
+  assert.ok(!disabled());
+  await send();
+  await waitFor(() => assert.equal(sent.at(-1), "/delegate\n\ndraft"));
+
+  trackerGuide = "docs/tracker.md";
+  const listings = calls.length;
+  await openTasks();
+  await user.type(field(), "next:GOAL-1");
+  assert.ok(!disabled());
+  await send();
+  await waitFor(() => assert.equal(sent.at(-1), "/delegate task=next:GOAL-1\n\nExtra instructions:\ndraft"));
+  assert.equal(calls.length, listings);
 });

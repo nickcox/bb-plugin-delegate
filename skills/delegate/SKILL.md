@@ -67,7 +67,8 @@ If the request names `kind`, use it. Otherwise choose: implement when the task a
 Take the task from the first of these that applies:
 
 1. `task=conversation` – the next steps agreed in this conversation (see 6).
-2. `task=<path>` – if the value names an existing file, read it as a file, not a tracker task. A relative path is relative to the current workspace.
+2. If the request itself says `tracker=bb-tasks` with a key matching `^[A-Z][A-Z0-9]{0,9}-[1-9][0-9]*$`, or `tracker=taskmd` with a bare ID matching `^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$`, read that tracker task even if a file has the same name. For example, `tracker=taskmd task=Makefile` means the task, not the file. Never treat `next`, `next:<goal-id>` or `conversation` as IDs. A saved or automatically detected tracker does not count as an explicit argument.
+   Otherwise, if `task=<path>` names an existing file, read it as a file. A relative path is relative to the current workspace. Use `./Makefile` to name the file explicitly.
 3. `task=next` or `task=next:<goal-id>` – list ready tasks in the project or under the named goal. Work through them under Parallel work and the `parallel` limit, and report per task. Skip tasks already in progress unless named explicitly. Recheck readiness as work finishes; do not pick the same task twice in one run. If nothing is ready, say so.
 4. `task=<id>` – read one task from the project's tracker (for example `DOC-12` in bb Tasks).
 5. Task text in the request – use it.
@@ -88,7 +89,7 @@ After interruption, reconcile these records with thread history as in [catch-up]
 
 ### Choose a tracker
 
-For a tracker task, `tracker=auto` picks taskmd if `.taskmd.yaml` exists at the repository root, and bb Tasks otherwise. With `tracker=none`, ask for another source rather than looking up a tracker task. For `bb-tasks` or `taskmd`, read the corresponding adapter: [bb Tasks](trackers/bb-tasks.md) or [taskmd](trackers/taskmd.md). If the selected CLI is missing or cannot resolve the requested task or project, report the problem rather than trying a different tracker.
+For a tracker task with `tracker=auto` or `tracker=taskmd`, follow [taskmd checkout selection](trackers/taskmd.md#choose-the-tracker-checkout). Check the supervisor’s workspace first. Only if `.taskmd.yaml` is absent in a bb Git worktree, check the project checkout on the same machine. Auto uses taskmd for a regular config and [bb Tasks](trackers/bb-tasks.md) only when no eligible checkout has a config. Stop and report failed checks. Explicit `bb-tasks` skips those checks and uses the bb Tasks adapter directly. With `tracker=none`, ask for another source rather than looking up a tracker task. If the selected CLI is missing or cannot resolve the requested task or project, report the problem rather than trying a different tracker.
 
 For `tracker=custom`, read `trackerGuide` as an absolute path, expand `~/` from the supervisor's home directory, or resolve it relative to the repository root. Ask for a usable guide if the path is empty or the file cannot be read. Only use the guide when `tracker=custom`.
 
