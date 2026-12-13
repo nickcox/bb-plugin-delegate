@@ -12,7 +12,11 @@
   ],
   "bbMarketplace": {
     "category": "tasks-and-workflows",
-    "secondaryCategories": ["code-and-reviews"]
+    "secondaryCategories": ["code-and-reviews"],
+    "screenshots": [
+      "./screenshots/delegate-dialog.png",
+      "./screenshots/delegate-settings.png"
+    ]
   },
   "type": "module",
   "engines": {
