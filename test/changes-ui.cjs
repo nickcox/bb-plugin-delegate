@@ -1,11 +1,9 @@
-// Optional offline check using the isolated tools in REGRESSION.md.
 const assert = require("node:assert/strict");
 const test = require("node:test");
 const bundle = require("node:path").resolve("node_modules/.picker-test/changes.cjs");
-const tool = require("node:module").createRequire(bundle);
 
 test("the report opens the supervisor panel and passes each text patch to bb", async () => {
-  const { window } = new (tool("jsdom").JSDOM)('<div id="app"></div>');
+  const { window } = new (require("jsdom").JSDOM)('<div id="app"></div>');
   Object.assign(global, { window, document: window.document, IS_REACT_ACT_ENVIRONMENT: true });
   const { act, createElement: h } = require("react");
   const root = require("react-dom/client").createRoot(document.querySelector("#app"));
@@ -33,7 +31,7 @@ test("the report opens the supervisor panel and passes each text patch to bb", a
     useRpc: () => rpc,
     experimental_Diff: props => { rendered = props; return null; },
   };
-  await tool("esbuild").build({
+  await require("esbuild").build({
     entryPoints: ["app.tsx"], bundle: true, platform: "node", format: "cjs", jsx: "automatic",
     external: ["react", "react-dom"], outfile: bundle,
     plugins: [{ name: "fake-bb", setup(build) {

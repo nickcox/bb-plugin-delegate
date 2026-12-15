@@ -4,7 +4,7 @@ Use a clean worktree with locked dependencies. Do not install or reload the plug
 
 ## Offline checks
 
-1. Run `npm test`, `npm run typecheck`, `bb plugin build` and `git diff --check`. Record `bb --version` and `npm ls @get-bb/plugin-sdk`. Run `bb plugin types --check` to report any SDK pin mismatch. It exits non-zero on a mismatch and does not change the pin. A successful build does not verify other bb versions or the rendered UI.
+1. Run `npm ci`, then `npm run verify`. This runs the core tests, both mock UI suites, `npm run typecheck`, `bb plugin build` and Git whitespace checks for staged and unstaged changes. Record the bb and SDK versions from the output. Verification runs `bb plugin types --check` and treats a pin mismatch as a warning without changing the pin. The individual test commands below are for focused reruns. Manual checks and live integration are separate.
 2. Run `node --test test/server.test.ts` for fake-host CLI and RPC checks. The test `picker clears stale reasoning and one-run arguments survive CLI resolution for all roles` overrides an invalid saved reviewer for one run and checks the saved settings are unchanged. `picker permits blank reasoning only for known empty choices` covers unknown discovery. Compare the [CLI examples](docs/guide.md#cli) with the registered options.
 3. Run `node --test test/spawn.test.ts` for fake-host checks of current settings, one-run overrides, reasoning, cancellation and child options. Check that model discovery uses the existing environment or the project and machine for a new worktree. Compare the [spawn examples](docs/guide.md#spawn-a-child) and all three roles in the skill with the registered `bb delegate spawn` options. No example should copy saved profile values into the command.
 
@@ -23,7 +23,7 @@ Use a clean worktree with locked dependencies. Do not install or reload the plug
 
 In a separate test installation, open **View changes** from the cross-project report in A. Verify the real panel opens in A with the implementer’s task title and shows B’s committed changes. Compare the patches with `git -C <B-worktree> diff <starting-sha>...<reviewed-sha>`. Confirm both children’s completion notifications reached the original supervisor.
 
-Run `node --test test/changes-ui.cjs` after installing the isolated tools below. It checks child navigation, title validation and fallback, opens the action tab with a fake panel controller and checks the props sent to a stand-in for bb’s diff renderer.
+Run `node --test test/changes-ui.cjs` to repeat the panel check. It checks child navigation, title validation and fallback, opens the action tab with a fake panel controller and checks the props sent to a stand-in for bb’s diff renderer.
 
 Check each reviewed `land=none` task has one row between its heading and summary, with no repeated link or reviewed SHA. Check spacing above and below with paragraph margins removed. Try a long unbroken title at phone width, both themes and keyboard focus on both controls. Verify older directives still open the panel and tracker updates retain the link and commits without the directive.
 
@@ -31,12 +31,7 @@ For manual verification in a separate test installation, use a reviewed `land=no
 
 ## Markdown and task pickers (mock host only)
 
-For an optional rendered dialog check, run these commands from the worktree root after `npm ci`. They install the test tools separately under `node_modules` without changing the plugin dependencies. The test uses jsdom and fake SDK responses, not bb. It checks keyboard, click, simulated touch, retry, late responses, paste, cancellation and the submitted message. It doesn’t check layout or a real host filesystem.
-
-```sh
-npm install --prefix node_modules/.picker-test --no-save jsdom@31.2.0 esbuild@0.28.2 @testing-library/dom@10.4.2 @testing-library/user-event@14.6.15
-node --test test/picker-ui.cjs
-```
+Run `node --test test/picker-ui.cjs` to repeat the dialog check or `npm run test:ui` to repeat both UI suites. They use jsdom and fake SDK responses, not bb. The dialog test checks keyboard, click, simulated touch, retry, late responses, paste, cancellation and the submitted message. It doesn’t check layout or a real host filesystem.
 
 - Run `node --test test/task-discovery.test.ts` for fake RPC checks. Use synthetic Tasks projects and tasks only. Check for one matching `linkedBbProjectId`, the tracker project ID on each page, open statuses, cursor handling and a partial notice only when another page remains. Test no links, multiple links, incompatible data and unavailable services.
 - Choose **Task tracker**. Check no listing before focus, one listing across typing and reopening, local key/title filtering, keyboard and pointer selection, **Refresh**, **Retry**, empty results and a narrow layout with a long title. Check a selected bb Tasks key sends `tracker=bb-tasks task=DOC-12`, never the title or internal ID. Check both trackers with automatic detection, matching saved settings and one-run overrides. Expect exactly one concrete `tracker=` argument. Test a taskmd ID `Makefile` and bb Tasks key `DOC-12` against identically named files. The skill should choose the selected task, but read `./Makefile` and legacy `task=Makefile` as files. Try `next`, `next:DOC-12` and an unknown ID with no highlighted row. Enter must keep each one unchanged.

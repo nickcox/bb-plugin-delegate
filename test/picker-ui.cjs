@@ -1,11 +1,9 @@
-// Optional mock dialog check. See REGRESSION.md for the isolated test dependencies.
 const assert = require("node:assert/strict");
 const test = require("node:test");
 const bundle = require("node:path").resolve("node_modules/.picker-test/bundle.cjs");
-const tool = require("node:module").createRequire(bundle);
 
 async function loadDialog() {
-  await tool("esbuild").build({
+  await require("esbuild").build({
     stdin: {
       contents: 'export * from "./run-dialog.tsx"; export { DEFAULT_SETTINGS } from "./settings.ts";',
       resolveDir: process.cwd(),
@@ -27,7 +25,7 @@ async function loadDialog() {
 }
 
 test("Markdown and task pickers in the run dialog", async t => {
-  const { JSDOM } = tool("jsdom");
+  const { JSDOM } = require("jsdom");
   const { window } = new JSDOM('<div id="app"></div>', { url: "https://example.local", pretendToBeVisual: true });
   for (const key of ["window", "document", "HTMLElement", "Element", "HTMLInputElement", "MutationObserver",
     "getComputedStyle", "NodeFilter", "Node", "Event", "CustomEvent", "KeyboardEvent", "MouseEvent",
@@ -35,8 +33,8 @@ test("Markdown and task pickers in the run dialog", async t => {
   window.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
   window.HTMLElement.prototype.scrollIntoView = () => {};
   global.ResizeObserver = class { observe() {} disconnect() {} };
-  const { screen, waitFor } = tool("@testing-library/dom");
-  const user = tool("@testing-library/user-event").default.setup();
+  const { screen, waitFor } = require("@testing-library/dom");
+  const user = require("@testing-library/user-event").default.setup();
   const { RunDialogOverlay, openRunDialog, DEFAULT_SETTINGS } = await loadDialog();
   const sent = [];
   global.composer = {

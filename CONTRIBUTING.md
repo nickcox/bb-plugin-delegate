@@ -1,6 +1,6 @@
 # Contributing to Delegate
 
-For ordinary use, [install a tagged release from GitHub](README.md#install). bb supplies npm for Git installs. To develop from a checkout, use Git, bb 0.50 or later with the `bb` CLI, and Node.js with npm (we recommend Node.js 24). You’ll need access to GitHub and the npm registry.
+For ordinary use, [install a tagged release from GitHub](README.md#install). bb supplies npm for Git installs. To develop from a checkout, use Git, bb 0.50 or later with the `bb` CLI, and Node.js with npm (we recommend Node.js 24.15 or later in the 24.x series for jsdom). You’ll need access to GitHub and the npm registry.
 
 ## Build and test
 
@@ -8,13 +8,12 @@ For ordinary use, [install a tagged release from GitHub](README.md#install). bb 
 git clone https://github.com/nickcox/bb-plugin-delegate.git
 cd bb-plugin-delegate
 npm ci
-npm run typecheck
-npm test
-bb plugin build
-git diff --check
+npm run verify
 ```
 
-`npm ci` installs the locked dependencies. The tests use `node:test` and a fake bb host. `bb plugin build` writes the server, host and app bundles to `dist/`. A successful build doesn’t verify the rendered UI. Follow the [offline regression checklist](REGRESSION.md) for the CLI, skills and composer. Those checks don’t require a live install.
+`npm ci` installs the locked dependencies, including the development-only UI tools. `npm run verify` runs the core tests (`npm test`), both mock UI suites (`npm run test:ui`), typecheck, the plugin build, Git whitespace checks and the [SDK comparison](#sdk-compatibility). A different local SDK version produces a warning, not a failure. The build writes the server, host and app bundles to `dist/`.
+
+Verification uses a fake bb host and doesn’t install or reload the plugin. See the [regression checklist](REGRESSION.md) for manual checks.
 
 ## Try a local build
 
