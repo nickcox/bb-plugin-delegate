@@ -283,6 +283,8 @@ Finish with a short report for each task: the child thread as `@thread:<id>`, th
 - for an implementation: the branch, the commits, the checks you ran and their results, how many fix passes it took, whether an independent review ran and what came of it, and anything the user should look at
 - for an investigation: the answers, the evidence they rest on, the recommendation, what remains unknown, and the path to `report.md`
 
+After completing a task, suggest one concrete next step if there’s a useful one. Don’t invent follow-up work or start it without the user’s agreement.
+
 When all tasks are done, send a push notification that the work is ready.
 
 For tracked work, add the report and set the final status using the adapter if writes are allowed. Mark a task done when its implementation has landed or its investigation is complete and accepted. An accepted branch that was not landed or a pull request that is still open stays in review. If a tracker update failed, tell the user which update failed.
