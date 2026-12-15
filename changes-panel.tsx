@@ -21,7 +21,7 @@ export function ViewChanges({ attributes, message }: PluginMessageDirectiveProps
   const params = review.data;
   const open = async () => {
     const child = await sdk.threads.get({ threadId: params.child }).catch(() => null);
-    const name = child && child.parentThreadId === message.threadId && child.projectId === message.projectId
+    const name = child?.id === params.child && child.parentThreadId === message.threadId
       ? child.title?.trim().replace(/^Implement:\s*/i, "") : null;
     const title = name ? `Changes: ${name}` : "Delegate changes";
     setFailed(!panel.openTab({ tab: changesTab, params, title }));

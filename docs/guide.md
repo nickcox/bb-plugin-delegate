@@ -32,7 +32,7 @@ Three options apply only to the request. You can’t save them with `bb delegate
 | --- | --- | --- |
 | `task` | Request text, then agreed steps | `conversation`, file path, tracker ID, `next` or `next:<goal-id>` |
 | `kind` | Supervisor chooses | `implement` for a change or `investigate` for an answer |
-| `base` | Current branch | Branch to start worktrees from |
+| `base` | Current branch in the target checkout | Branch to start worktrees from |
 
 If a fix depends on facts nobody has established yet, the supervisor can investigate first and include the findings in the implementation brief. Investigators are instructed to leave the project unchanged. This isn’t a read-only sandbox. The supervisor [checks for changes](#review-and-fixes), and a tracked investigation can still update the tracker. For a bug, the report should explain how to reproduce it, where the failing case differs from a working one and what evidence supports the proposed cause.
 
@@ -237,9 +237,13 @@ Only the nine [profile keys](#models-and-reasoning) are valid with `--override`.
 
 ### Spawn a child
 
-The supervisor uses `bb delegate spawn` for `implement`, `investigate` and `review`. It always uses the calling thread as the parent, enables automatic notifications and uses that thread’s project. Each call resolves the role profile from current settings and supervisor defaults. Don’t copy model arguments from saved settings or earlier commands.
+The supervisor uses `bb delegate spawn` for `implement`, `investigate` and `review`. It always uses the calling thread as the parent, enables automatic notifications and uses that thread’s project unless you supply `--project`. Each call resolves the role profile from current settings and supervisor defaults. Don’t copy model arguments from saved settings or earlier commands.
 
-For a new worktree, supply both `--machine` and `--base-branch`. To reuse an environment in the same project, supply `--environment` instead. For `implement`, this must be a ready bb-managed Git worktree. Investigators and reviewers can also reuse ordinary checkouts. For example, independent review uses the implementer’s environment. Pass the brief as text, not a server path. These shell examples read local files named by `$brief` and `$review_brief`:
+Use another project only when explicitly requested or unambiguous. Resolve the exact ID and checkout with `bb project list --json` and ask if unclear. Add `--project <target-project-id>` to each spawn for that project, including review. This changes where the child works, not which supervisor’s settings, profiles or overrides apply. Never create an intermediate supervisor. If verification fails, stop rather than retrying without `--project`.
+
+Read the target checkout’s instructions and verify its branch and full base SHA before creating a worktree. Review the child’s changes in the target repository. Check the destination branch, SHA and remote there before landing. **View changes** works for direct children across projects when the ready worktree belongs to the child’s project.
+
+For a new worktree, supply both `--machine` and `--base-branch`. To reuse an environment, run `bb environment list --project <project-id> --host <machine-id> --status ready --json`. Match the project, machine and workspace path before passing `--environment <id>` instead. Ask if there’s no clear match. For `implement`, this must be a ready bb-managed Git worktree. Investigators and reviewers can also reuse ordinary checkouts. For example, independent review uses the implementer’s environment. Pass the brief as text, not a server path. These shell examples read local files named by `$brief` and `$review_brief`:
 
 ```sh
 bb delegate spawn --role implement --machine "<machine-id>" --base-branch "<base-ref>" \

@@ -17,10 +17,12 @@ test("the report opens the supervisor panel and passes each text patch to bb", a
     return { files: [file, { path: "logo.png", patch: null }] };
   } };
   const message = { threadId: "thr_parent", projectId: "p" };
+  let parentThreadId = message.threadId;
+  let projectId = message.projectId;
   let title = "  iMPLEMENT:   Review changes  ";
   const sdk = { threads: { get: async ({ threadId }) => {
     if (title === undefined) throw Error("Unavailable");
-    return { id: threadId, parentThreadId: message.threadId, projectId: message.projectId, title };
+    return { id: threadId, parentThreadId, projectId, title };
   } } };
   global.sdk = {
     useSdk: () => sdk,
@@ -49,6 +51,14 @@ test("the report opens the supervisor panel and passes each text patch to bb", a
   await act(async () => button.click());
   assert.equal(opened.title, "Changes: Review changes");
   assert.deepEqual(opened.params, attributes);
+  projectId = "target";
+  title = "Implement: Target changes";
+  await act(async () => button.click());
+  assert.equal(opened.title, "Changes: Target changes");
+  parentThreadId = "thr_other";
+  await act(async () => button.click());
+  assert.equal(opened.title, "Delegate changes");
+  parentThreadId = message.threadId;
   for (title of [null, "  ", "Implement:   ", undefined]) {
     opened = null;
     await act(async () => button.click());

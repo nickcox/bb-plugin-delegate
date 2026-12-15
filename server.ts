@@ -603,7 +603,8 @@ export default async function plugin(bb: BbPluginApi) {
             role: { type: "enum", required: true, values: ["implement", "investigate", "review"], description: "Child role" },
             title: { type: "string", required: true, description: "Child thread title" },
             prompt: { type: "string", required: true, description: "Brief text, not a filename" },
-            environment: { type: "string", description: "Same-project environment ID (implement requires a ready bb-managed Git worktree)" },
+            project: { type: "string", repeatable: true, description: "One target project ID (defaults to the supervisor's project)" },
+            environment: { type: "string", description: "Target project environment ID (implement requires a ready bb-managed Git worktree)" },
             machine: { type: "string", description: "Machine ID for a new worktree" },
             "base-branch": { type: "string", description: "Base ref for a new worktree" },
             override: { type: "string", repeatable: true, description: "Explicit run-only role key=value" },
@@ -623,11 +624,29 @@ export default async function plugin(bb: BbPluginApi) {
                 code: "invalid_override",
               });
             }
-            const target = await resolveTarget({ threadId, projectId: ctx.projectId });
-            const { projectId } = target;
-            if (!target.thread || !projectId) throw new Error("Cannot resolve the supervisor's project.");
+            const supervisor = await resolveTarget({ threadId, projectId: ctx.projectId });
+            if (!supervisor.thread || !supervisor.projectId) throw new Error("Cannot resolve the supervisor's project.");
             let environment: Parameters<typeof bb.sdk.threads.spawn>[0]["environment"];
             const signal = ctx.signal ? AbortSignal.any([ctx.signal, catalogueAbort.signal]) : catalogueAbort.signal;
+            let projectId = supervisor.projectId;
+            if (options.project?.length) {
+              const [id] = options.project;
+              if (options.project.length !== 1 || !id?.trim()) {
+                throw new PluginCliError("Supply exactly one nonblank --project ID.", { code: "invalid_project" });
+              }
+              let projects;
+              try {
+                projects = await bb.sdk.projects.list({ includePersonal: true, signal });
+              } catch {
+                signal.throwIfAborted();
+                throw new PluginCliError("Could not verify --project. Check project access.", { code: "invalid_project" });
+              }
+              signal.throwIfAborted();
+              if (projects.filter(project => project.id === id).length !== 1) {
+                throw new PluginCliError(`Unknown, inaccessible or ambiguous --project ID: ${id}.`, { code: "invalid_project" });
+              }
+              projectId = id;
+            }
             let scope: SpawnScope;
             if (environmentId?.trim() && machine === undefined && base === undefined) {
               let existing;
@@ -640,12 +659,12 @@ export default async function plugin(bb: BbPluginApi) {
                 });
               }
               signal.throwIfAborted();
-              if (!existing || existing.projectId !== projectId || typeof existing.hostId !== "string" || !existing.hostId.trim()) {
-                throw new PluginCliError("Choose an accessible environment in the supervisor's project with a machine.", {
+              if (!existing || existing.id !== environmentId || existing.projectId !== projectId || typeof existing.hostId !== "string" || !existing.hostId.trim()) {
+                throw new PluginCliError("Choose an accessible environment in the target project with a machine.", {
                   code: "invalid_environment",
                 });
               }
-              if (role === "implement" && (existing.id !== environmentId || existing.status !== "ready" ||
+              if (role === "implement" && (existing.status !== "ready" ||
                   existing.lifecycle?.phase !== "active" || existing.hostLifecycle !== "active" ||
                   existing.isGitRepo !== true || existing.isWorktree !== true || existing.managed !== true ||
                   typeof existing.path !== "string" || !existing.path.trim())) {
@@ -666,7 +685,7 @@ export default async function plugin(bb: BbPluginApi) {
                 code: "invalid_environment",
               });
             }
-            const { resolved, own } = await readSettings(target, true);
+            const { resolved, own } = await readSettings(supervisor, true);
             signal.throwIfAborted();
             const { issue, ...profile } = await checkProfile(
               resolveProfile(resolved.values, role, own, overrides), scope,

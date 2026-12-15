@@ -108,6 +108,59 @@ test("each worktree spawn reads current settings at all levels and current threa
   ]);
 });
 
+test("all roles use the target workspace and keep supervisor profiles and notifications", async t => {
+  const { harness, kv, state, spawn, children, queries } = await setup(t);
+  harness.inspection.sdk.stub("projects.list", () => [{ id: "target" }]);
+  await kv.set("project:project", {
+    provider: "pi", model: "sol", reasoning: "medium",
+    investigateProvider: "pi", investigateModel: "sol", investigateReasoning: "medium",
+    reviewProvider: "pi", reviewModel: "sol", reviewReasoning: "medium",
+  });
+  await kv.set("project:target", { model: "missing" });
+  state.environment.projectId = "target";
+  for (const role of ["implement", "investigate", "review"]) {
+    for (const destination of [worktree, reuse]) {
+      await spawn(role, "--project", "target", ...destination);
+      const child = children.at(-1)!;
+      assert.equal(child.projectId, "target");
+      assert.equal(child.parentThreadId, ctx.threadId);
+      assert.equal(child.parentNotifications, "auto");
+      assert.equal(child.model, "sol");
+      assert.equal(child.environment.type, destination === reuse ? "reuse" : "host");
+      assert.deepEqual(queries.at(-1), {
+        providerId: "pi", selectedModel: "sol", preferCached: false,
+        ...(destination === reuse ? { environmentId: "implementation" } : { projectId: "target", hostId: "remote" }),
+      });
+    }
+  }
+  await spawn("investigate", "--project", "target", ...reuse, "--override", "investigateModel=astra", ...reason);
+  assert.equal(children.at(-1)?.model, "astra");
+});
+
+test("invalid targets and mismatched environments never fall back to the supervisor", async t => {
+  const { harness, run, state, queries, children } = await setup(t);
+  const projects = [{ id: "target" }];
+  harness.inspection.sdk.stub("projects.list", () => projects);
+  const reject = async (args: string[], error: RegExp) => {
+    const result = await run(args);
+    assert.notEqual(result.exitCode, 0);
+    assert.match(result.stderr ?? "", error);
+  };
+  for (const role of ["implement", "review", "investigate"]) {
+    await reject([role, "--project", "target", ...reuse], /target project/);
+  }
+  const args = ["implement", ...worktree, "--project"];
+  await reject([...args, " "], /--project/);
+  await reject([...args, "unknown"], /--project/);
+  await reject([...args, "target", "--project", "target"], /--project/);
+  projects.push({ id: "target" });
+  await reject([...args, "target"], /ambiguous/);
+  harness.inspection.sdk.stub("projects.list", async () => { throw Error("offline"); });
+  await reject([...args, "target"], /verify --project/);
+  assert.deepEqual(queries, []);
+  assert.deepEqual(children, []);
+});
+
 test("implementation reuse requires a confirmed ready managed Git worktree before discovery or spawn", async t => {
   const { state, children, queries, run, spawn, harness } = await setup(t);
   const ready = state.environment;
@@ -115,14 +168,14 @@ test("implementation reuse requires a confirmed ready managed Git worktree befor
     { isWorktree: false, managed: false }, { isWorktree: false }, { managed: false },
     { isWorktree: undefined }, { managed: undefined }, { managed: "true" }, { isWorktree: 1 },
     { isGitRepo: false }, { status: "creating" }, { status: undefined }, { hostLifecycle: "removed" },
-    { lifecycle: { phase: "retiring" } }, { lifecycle: undefined }, { path: null }, { id: "other" },
+    { lifecycle: { phase: "retiring" } }, { lifecycle: undefined }, { path: null },
   ]) {
     Object.assign(state, { environment: { ...ready, ...change } });
     const result = await run(["implement", ...reuse]);
     assert.notEqual(result.exitCode, 0);
     assert.match(result.stderr ?? "", /managed Git worktree.*--machine.*--base-branch/);
   }
-  for (const change of [{ projectId: "other" }, { hostId: "" }]) {
+  for (const change of [{ projectId: "other" }, { hostId: "" }, { id: "other" }]) {
     state.environment = { ...ready, ...change };
     for (const role of ["implement", "review", "investigate"]) {
       assert.notEqual((await run([role, ...reuse])).exitCode, 0);

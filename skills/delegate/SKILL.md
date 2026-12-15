@@ -49,7 +49,7 @@ Three settings exist only in the request:
 | --- | --- | --- |
 | `kind` | you choose | `implement` or `investigate`; see Kinds |
 | `task` | none | `conversation`, a file path, a tracker ID, `next` or `next:<goal-id>`. Put values with spaces in double quotes; see Task source |
-| `base` | the current branch | Branch each worktree starts from |
+| `base` | the current branch in the target checkout | Branch each worktree starts from |
 
 If the user asks you to change a saved setting ("use Claude for this project from now on"), use `bb delegate set <key> <value> --level thread|project|global`, or `bb delegate unset <key> --level ...` to go back to the level below or to the plugin default at the global level. Set all three profile values to `same` to use the supervisor thread's own. The CLI checks provider IDs and warns if a profile is incomplete or the model does not match the provider. The user can also edit all three values together in the Delegate settings form. Change saved settings only when asked; a value given for one run belongs in that run only.
 
@@ -129,6 +129,10 @@ The user can then choose that preset when dispatching a task, or run `bb tasks d
 
 ## 1. Plan
 
+Default to this thread's project and omit `--project`. Use another project only when explicitly requested or when the task unambiguously identifies it. Resolve its exact bb project ID and checkout on the intended machine with `bb project list --json`. Ask if the project, machine or checkout is unclear or inaccessible. Never guess, fall back to this repository or create an intermediate supervisor.
+
+For another project, add `--project <target-project-id>` to every `bb delegate spawn` for that task, including investigation and independent review. Spawn directly from this supervisor and keep its Delegate settings, profiles and one-run overrides. Record the project ID and checkout in `task.md` and the brief. Use the target checkout for the instructions, status, starting branch and full base SHA below. Verify each child's project and environment before using its worktree. Review in that repository, give the reviewer the implementer's environment, and verify the destination branch, SHA and any remote there before landing. Apply Git checks separately per repository, using `git -C <path>` rather than assuming the supervisor's working directory.
+
 1. Read enough of the repository to understand the task: its AGENTS.md or CLAUDE.md, the code involved, and any specification or issue the user names.
 2. Decide the acceptance criteria – what must be true for you to accept the work – and the checks that prove them. For an implementation, find the repository's checks (for example `.docket/checks.json`, package scripts, CI configuration). For an investigation, list the questions the report must answer. Add them to `task.md`.
 3. If `split` is `auto` and the work has clearly separate parts, divide it into tasks, then decide which can run at the same time (see Parallel work).
@@ -175,10 +179,12 @@ Before spawning, check HEAD and `git status --short --untracked-files=all`. For 
 
 A new worktree starts from committed history, so it cannot see uncommitted changes in the current checkout:
 
-- If the task concerns uncommitted work (for example "why does my current change fail?"), run an investigation in the current environment instead of a worktree, with `--environment "$BB_ENVIRONMENT_ID"` in place of the entire `--machine … --base-branch …` line, and tell the investigator not to change any files.
+- If the task concerns uncommitted work (for example "why does my current change fail?"), investigate in the environment containing those changes. Replace `--machine … --base-branch …` with `--environment <verified-environment-id>`. Use `$BB_ENVIRONMENT_ID` only for the supervisor's own workspace. Tell the investigator not to change any files.
 - If an implementation depends on uncommitted changes, stop and ask the user to commit them, or to confirm that the task should start without them.
 
-By default, spawn in a new worktree. For implementation, `--environment` is allowed only for a ready bb-managed Git worktree in the same project, never an ordinary checkout. Use `--role implement` for changes or `--role investigate` for answers. Read the brief locally and pass its contents as one quoted argument:
+To find an existing environment, run `bb environment list --project <project-id> --host <machine-id> --status ready --json`. Use `--offset` to check subsequent pages if needed. Verify the ID with `bb environment show <id> --json`: match `projectId`, `hostId` and `path` to the intended workspace and confirm it is ready. Ask if you cannot identify a unique match.
+
+By default, spawn in a new worktree. For implementation, `--environment` is allowed only for a ready bb-managed Git worktree in the target project, never an ordinary checkout. Use `--role implement` for changes or `--role investigate` for answers. Read the brief locally and pass its contents as one quoted argument:
 
 ```sh
 bb delegate spawn --json --role implement \

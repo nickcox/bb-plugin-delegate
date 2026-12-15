@@ -38,7 +38,7 @@ async function fixture(gitAvailable = true) {
   return { parent, child, env, diff, heads, calls, threadReads, read: (args: unknown = input) => harness.behavior.callRpc("changes", args) };
 }
 
-test("only a direct child in the same project and a ready managed worktree can reach Git", async () => {
+test("only a direct child with a ready managed worktree in its own project can reach Git", async () => {
   const { read, parent, child, env, calls, threadReads } = await fixture();
   assert.equal(reviewSchema.safeParse({ ...review, environmentId: "other" }).success, false);
   for (const bad of [{ child: "../tree" }, { head: "HEAD" }, { base: "abcdef" }, { environmentId: "other" }]) {
@@ -67,6 +67,15 @@ test("only a direct child in the same project and a ready managed worktree can r
   parent.projectId = child.projectId = env.projectId = "";
   assert.match(JSON.stringify(await read()), /unavailable/);
   assert.deepEqual(calls, []);
+});
+
+test("a direct child in another project can show its own worktree but not the supervisor's", async () => {
+  const { child, env, read, calls } = await fixture();
+  child.projectId = "target";
+  assert.match(JSON.stringify(await read()), /unavailable/);
+  assert.deepEqual(calls, []);
+  env.projectId = "target";
+  assert.deepEqual(await read(), { files: [{ path: "a", patch }] });
 });
 
 test("reads committed changes against the recorded base, separating text and binary files", async () => {

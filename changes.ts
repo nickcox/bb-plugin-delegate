@@ -49,10 +49,10 @@ export async function readChanges(
   const [parent, thread] = await Promise.all([supervisor, child].map(threadId =>
     sdk.threads.get({ threadId, signal }).catch(() => null)));
   if (!parent || !thread || parent.id !== supervisor || thread.id !== child || thread.parentThreadId !== supervisor ||
-      !parent.projectId || thread.projectId !== parent.projectId || !thread.environmentId) return missing;
+      !parent.projectId || !thread.projectId || !thread.environmentId) return missing;
   const environmentId = thread.environmentId;
   const env = await sdk.environments.get({ environmentId, signal }).catch(() => null);
-  if (!env || env.id !== environmentId || env.projectId !== parent.projectId || env.status !== "ready" ||
+  if (!env || env.id !== environmentId || env.projectId !== thread.projectId || env.status !== "ready" ||
       env.lifecycle?.phase !== "active" || env.hostLifecycle !== "active" || !env.managed || !env.isWorktree || !env.isGitRepo) return missing;
 
   // branch_committed fixes only the base. Never return patches if HEAD moved during the read.

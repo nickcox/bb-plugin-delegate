@@ -13,12 +13,15 @@ Use a clean worktree with locked dependencies. Do not install or reload the plug
 ## Walk through the skills using sample records
 
 - **Uncommitted investigation:** give the supervisor a dirty checkout and ask about the local change. Expect a read-only investigation in the current environment, no new worktree, commit or landing. An implementation needing those edits must wait for a decision.
+- **Cross-project work:** from project A, request implementation in B with independent review and `land=none`. Expect both children directly under A’s supervisor, with automatic notifications to that supervisor. Check the base SHA against B’s checkout and verify the reviewer uses the implementer’s worktree in B. During catch-up, check the reviewed SHA and proposed landing destination (branch, SHA and any remote) in B, not A. Leave both destinations unchanged.
 - **Independent implementations:** give two unrelated tasks the same base SHA. With `parallel=1`, allow only one active child, including reviewers. With `parallel=2`, expect separate worktrees from that SHA and separate reviewed commits. Check the intended destination again before each proposed landing.
 - **Repeated rejection:** set `review=independent`, `passes=3`. Reject the same finding after two fix passes. Expect review of each new SHA, then a stop and a recorded question, not a third pass. Repeat with `passes=1` and a different outstanding finding to check the limit.
 - **Interrupted work:** leave an accepted commit off the destination branch, an archived child and an unanswered question in earlier records. `/catch-up` should reconcile the records, report the work as unlanded, ask one question and make no changes.
 - **Read only:** set `trackerUpdates=off` and provide a dispatch request asking for updates. Allow reads only, including for children and reviewers. Expect no claims, links, comments or status changes.
 
 ## View changes
+
+In a separate test installation, open **View changes** from the cross-project report in A. Verify the real panel opens in A with the implementer’s task title and shows B’s committed changes. Compare the patches with `git -C <B-worktree> diff <starting-sha>...<reviewed-sha>`. Confirm both children’s completion notifications reached the original supervisor.
 
 Run `node --test test/changes-ui.cjs` after installing the isolated tools below. It clicks the registered directive, opens the action tab with a fake panel controller and checks the props sent to a stand-in for bb’s diff renderer.
 
