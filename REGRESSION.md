@@ -18,6 +18,12 @@ Use a clean worktree with locked dependencies. Do not install or reload the plug
 - **Interrupted work:** leave an accepted commit off the destination branch, an archived child and an unanswered question in earlier records. `/catch-up` should reconcile the records, report the work as unlanded, ask one question and make no changes.
 - **Read only:** set `trackerUpdates=off` and provide a dispatch request asking for updates. Allow reads only, including for children and reviewers. Expect no claims, links, comments or status changes.
 
+## View changes
+
+Run `node --test test/changes-ui.cjs` after installing the isolated tools below. It clicks the registered directive, opens the action tab with a fake panel controller and checks the props sent to a stand-in for bb’s diff renderer.
+
+For manual verification in a separate test installation, use a reviewed `land=none` report with two child commits. Check the child link and choose **View changes**. Stay in the supervisor and compare the panel with `git diff <starting-sha>...<reviewed-sha>` in the child. Check both commits appear, uncommitted edits do not, and a binary file has a notice. Close the tab, advance HEAD in the test child and reopen from the same report. Expect a warning instead of patches. Repeat with a missing worktree. Check investigations, blocked work, `ff` and `pr` reports have no button.
+
 ## Markdown and task pickers (mock host only)
 
 For an optional rendered dialog check, run these commands from the worktree root after `npm ci`. They install the test tools separately under `node_modules` without changing the plugin dependencies. The test uses jsdom and fake SDK responses, not bb. It checks keyboard, click, simulated touch, retry, late responses, paste, cancellation and the submitted message. It doesn’t check layout or a real host filesystem.

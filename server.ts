@@ -12,6 +12,7 @@ import {
   type BbPluginApi,
 } from "@get-bb/plugin-sdk";
 import { z } from "zod";
+import { changesInput, changesOutput, readChanges } from "./changes.ts";
 import { hostContract } from "./taskmd-contract.ts";
 import { discoverTasks, discoveryInput } from "./task-discovery.ts";
 import { discoverySchema } from "./task-results.ts";
@@ -85,6 +86,7 @@ const settingsViewSchema = z.object({
 export type SettingsView = z.infer<typeof settingsViewSchema>;
 
 export const rpcContract = defineRpcContract({
+  changes: { input: changesInput, output: changesOutput },
   settings_get: { input: targetSchema, output: settingsViewSchema },
   task_discover: {
     input: discoveryInput,
@@ -411,6 +413,7 @@ export default async function plugin(bb: BbPluginApi) {
 
   const host = bb.hosts.experimental_client({ contract: hostContract });
   bb.rpc.register(rpcContract, {
+    changes: (input, context) => readChanges(bb.sdk, input, context.experimental_signal),
     settings_get: async (target) => view(await resolveTarget(target)),
     task_discover: async (input, context) => {
       const { workspace, projectId } = input;

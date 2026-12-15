@@ -283,6 +283,12 @@ Finish with a short report for each task: the child thread as `@thread:<id>`, th
 - for an implementation: the branch, the commits, the checks you ran and their results, how many fix passes it took, whether an independent review ran and what came of it, and anything the user should look at
 - for an investigation: the answers, the evidence they rest on, the recommendation, what remains unknown, and the path to `report.md`
 
+Only for a successful implementation with `land=none` that passed all required reviews, keep the `@thread:<id>` link and add this directive once in the supervisor’s chat report, on its own line without backticks. Replace the placeholders with the implementer’s thread ID, the original worktree starting SHA and the final reviewed HEAD (both full lowercase SHAs). Never put it in tracker updates, investigations, blocked reports or `ff` or `pr` reports.
+
+```text
+::delegate-changes{child="<thread-id>" base="<starting-sha>" head="<reviewed-sha>"}
+```
+
 After completing a task, suggest one concrete next step if there’s a useful one. Don’t invent follow-up work or start it without the user’s agreement.
 
 When all tasks are done, send a push notification that the work is ready.

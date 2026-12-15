@@ -1,6 +1,7 @@
 // bb-plugin-delegate – frontend entry.
 //
-// Adds three things to bb:
+// Adds to bb:
+// - a View changes button and review panel for implementation reports
 // - a Delegate row in the thread context card that shows the settings that
 //   apply to the thread and opens a dialog to change them for the thread or
 //   its project
@@ -13,6 +14,7 @@ import {
   experimental_THREAD_INFO_ROW_GROUPS as ROW_GROUPS,
 } from "@get-bb/plugin-sdk/app";
 import { defaultSource, sendDelegate } from "./composer.ts";
+import { changesTab, ChangesPanel, ViewChanges } from "./changes-panel.tsx";
 import { ICON } from "./fields.tsx";
 import {
   DelegateCardRow,
@@ -28,6 +30,13 @@ import {
 } from "./run-dialog.tsx";
 
 export default definePluginApp((app) => {
+  app.slots.messageDirective({ id: changesTab.id, component: ViewChanges });
+  app.slots.experimental_tab({
+    ...changesTab,
+    title: "Delegate changes",
+    icon: ICON,
+    component: ChangesPanel,
+  });
   app.slots.experimental_appOverlay({
     id: "settings-dialog",
     component: SettingsDialogOverlay,

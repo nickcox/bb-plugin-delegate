@@ -52,7 +52,7 @@ The implementer commits on a worktree branch. The supervisor reviews the diff, r
 /delegate review=independent Fix the off-by-one error on the last page of search results. Test an exact multiple of the page size.
 ```
 
-By default, the commits stay on the branch. No merge, push or pull request. Keep the implementation thread unarchived while you need its worktree. Run `/catch-up` in the supervisor thread for progress and outstanding decisions.
+By default, the commits stay on the branch. No merge, push or pull request. Choose **View changes** in a successful `land=none` implementation report to inspect the committed changes from the original base in the supervisor’s side panel. Opening it doesn’t approve or land anything. The panel reads the child worktree when it loads, not a saved copy. If HEAD has changed or a preview is unavailable, use the child thread link to follow up. Keep the implementation thread unarchived while you need its worktree. Run `/catch-up` in the supervisor thread for progress and outstanding decisions.
 
 ## Delegate from the composer
 
