@@ -761,12 +761,19 @@ test("top-level threads are asked to delegate; implementer threads and side chat
     context({ parentThreadId: "thr_parent" }),
   );
   assert.equal(child?.instructions ?? null, null);
-  assert.deepEqual(child?.skills, ["delegate"]);
+  assert.deepEqual(child?.skills, []);
+
+  const childFork = await harness.behavior.resolveAgentConfiguration(
+    context({ parentThreadId: "thr_parent", originKind: "fork" }),
+  );
+  assert.equal(childFork?.instructions ?? null, null);
+  assert.deepEqual(childFork?.skills, []);
 
   const sideChat = await harness.behavior.resolveAgentConfiguration(
     context({ originKind: "fork" }),
   );
   assert.equal(sideChat?.instructions ?? null, null);
+  assert.deepEqual(sideChat?.skills, ["delegate"]);
   await harness.lifecycle.dispose();
 });
 

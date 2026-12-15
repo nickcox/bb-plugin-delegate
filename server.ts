@@ -394,9 +394,8 @@ export default async function plugin(bb: BbPluginApi) {
   // Ask top-level threads to delegate by default. Implementer threads (which
   // have a parent) and side chats do their own work, so they get no policy.
   bb.agents.configure((context) => {
-    const isSupervisor =
-      context.thread.parentThreadId === null && context.origin.kind !== "fork";
-    if (!isSupervisor) return { tools: [], skills: ["delegate"] };
+    if (context.thread.parentThreadId !== null) return { tools: [], skills: [] };
+    if (context.origin.kind === "fork") return { tools: [], skills: ["delegate"] };
     const { values } = resolveSettings({
       global: globalValues(),
       project: projectCache.get(context.project.id) ?? {},
