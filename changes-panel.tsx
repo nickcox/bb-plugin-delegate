@@ -3,6 +3,7 @@ import {
   experimental_Diff as Diff,
   experimental_useAppPanel,
   useRpc,
+  useSdk,
   type ExperimentalThreadActionTabProps,
   type PluginMessageDirectiveProps,
 } from "@get-bb/plugin-sdk/app";
@@ -11,14 +12,22 @@ import type { rpcContract } from "./server.ts";
 
 export const changesTab = { id: "delegate-changes", context: { kind: "thread" }, availability: "action" } as const;
 
-export function ViewChanges({ attributes }: PluginMessageDirectiveProps) {
+export function ViewChanges({ attributes, message }: PluginMessageDirectiveProps) {
+  const sdk = useSdk();
   const panel = experimental_useAppPanel();
   const [failed, setFailed] = useState(false);
   const review = reviewSchema.safeParse(attributes);
   if (!review.success) return <span>Invalid Delegate comparison.</span>;
+  const params = review.data;
+  const open = async () => {
+    const child = await sdk.threads.get({ threadId: params.child }).catch(() => null);
+    const name = child && child.parentThreadId === message.threadId && child.projectId === message.projectId
+      ? child.title?.trim().replace(/^Implement:\s*/i, "") : null;
+    const title = name ? `Changes: ${name}` : "Delegate changes";
+    setFailed(!panel.openTab({ tab: changesTab, params, title }));
+  };
   return <>
-    <button type="button" className="rounded-md border px-3 py-1 text-sm hover:bg-muted"
-      onClick={() => setFailed(!panel.openTab({ tab: changesTab, params: review.data }))}>
+    <button type="button" className="rounded-md border px-3 py-1 text-sm hover:bg-muted" onClick={open}>
       View changes
     </button>
     {failed && <span> Could not open this panel. Use the child thread link instead.</span>}

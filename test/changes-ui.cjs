@@ -16,7 +16,14 @@ test("the report opens the supervisor panel and passes each text patch to bb", a
     request = args;
     return { files: [file, { path: "logo.png", patch: null }] };
   } };
+  const message = { threadId: "thr_parent", projectId: "p" };
+  let title = "  iMPLEMENT:   Review changes  ";
+  const sdk = { threads: { get: async ({ threadId }) => {
+    if (title === undefined) throw Error("Unavailable");
+    return { id: threadId, parentThreadId: message.threadId, projectId: message.projectId, title };
+  } } };
   global.sdk = {
+    useSdk: () => sdk,
     definePluginApp: fn => fn, experimental_THREAD_INFO_ROW_GROUPS: {},
     experimental_useAppPanel: () => ({ openTab: options => { opened = options; return true; } }),
     useRpc: () => rpc,
@@ -36,10 +43,18 @@ test("the report opens the supervisor panel and passes each text patch to bb", a
     composer: { customize() {} },
   });
   assert.equal(directive.id, "delegate-changes");
-  await act(() => root.render(h(directive.component, { attributes })));
+  await act(() => root.render(h(directive.component, { attributes, message })));
   const button = document.querySelector("button");
   assert.equal(button.textContent, "View changes");
-  await act(() => button.click());
+  await act(async () => button.click());
+  assert.equal(opened.title, "Changes: Review changes");
+  assert.deepEqual(opened.params, attributes);
+  for (title of [null, "  ", "Implement:   ", undefined]) {
+    opened = null;
+    await act(async () => button.click());
+    assert.equal(opened.title, "Delegate changes");
+    assert.deepEqual(opened.params, attributes);
+  }
   assert.deepEqual(opened.tab, { id: tab.id, context: { kind: "thread" }, availability: "action" });
   assert.notEqual(tab.useVisible?.({ threadId: "thr_parent" }), false);
   await act(async () => root.render(h(tab.component, { threadId: "thr_parent", params: opened.params })));
