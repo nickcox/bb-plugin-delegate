@@ -15,6 +15,8 @@ const statusSchema = z.object({
   outcome: z.literal("available"),
   workspace: z.object({ checkout: z.object({ headSha: z.string().nullable() }) }),
 });
+const maxDiffBytes = 1_000_000;
+const maxFileListBytes = 100_000;
 const diffSchema = z.object({
   outcome: z.literal("available"),
   diff: z.object({ diff: z.string(), files: z.string(), truncated: z.boolean(), mergeBaseRef: z.string().nullable() }),
@@ -23,7 +25,7 @@ const diffSchema = z.object({
 // Git returns a name-status list and one unified diff in the same file order.
 // Hunk lines always carry a prefix, even if their text looks like a file header.
 function splitDiff({ diff, files, truncated }: z.infer<typeof diffSchema>["diff"]): Changes {
-  if (truncated || diff.length > 1_000_000 || files.length > 100_000) {
+  if (truncated || Buffer.byteLength(diff) > maxDiffBytes || Buffer.byteLength(files) > maxFileListBytes) {
     return { error: "Git truncated the diff or it exceeds the panel limit. Inspect it in the child worktree." };
   }
   if (!diff && !files) return { files: [] };
@@ -65,7 +67,7 @@ export async function readChanges(
     if (!await matches()) return moved;
     const { diff } = await sdk.plugins.callRpc({
       pluginId: "bb--git", method: "diff", outputSchema: diffSchema, signal,
-      input: { environmentId, target: { type: "branch_committed", mergeBaseBranch: base } },
+      input: { environmentId, maxDiffBytes, maxFileListBytes, target: { type: "branch_committed", mergeBaseBranch: base } },
     });
     if (!await matches()) return moved;
     if (diff.mergeBaseRef !== base) return { error: "Git could not verify the original base commit." };

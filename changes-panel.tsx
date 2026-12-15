@@ -51,7 +51,7 @@ function Comparison({ supervisor, child, base, head }: {
     let current = true;
     rpc.call("changes", { supervisor, child, base, head }).then(
       value => { if (current) setResult(value); },
-      () => { if (current) setResult({ error: "Could not load changes. Close and reopen the panel to retry." }); },
+      () => { if (current) setResult({ error: "Could not load changes. Close the tab, then choose View changes again." }); },
     );
     return () => { current = false; };
   }, [rpc, supervisor, child, base, head]);

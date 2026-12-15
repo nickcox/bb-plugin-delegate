@@ -22,7 +22,7 @@ Use a clean worktree with locked dependencies. Do not install or reload the plug
 
 Run `node --test test/changes-ui.cjs` after installing the isolated tools below. It clicks the registered directive, opens the action tab with a fake panel controller and checks the props sent to a stand-in for bb’s diff renderer.
 
-For manual verification in a separate test installation, use a reviewed `land=none` report with two child commits. Check the child link and choose **View changes**. Stay in the supervisor and compare the panel with `git diff <starting-sha>...<reviewed-sha>` in the child. Check both commits appear, uncommitted edits do not, and a binary file has a notice. Close the tab, advance HEAD in the test child and reopen from the same report. Expect a warning instead of patches. Repeat with a missing worktree. Check investigations, blocked work, `ff` and `pr` reports have no button.
+For manual verification in a separate test installation, use a reviewed `land=none` report with two child commits. Check the child link and choose **View changes**. Stay in the supervisor and compare the panel with `git diff <starting-sha>...<reviewed-sha>` in the child. Check both commits appear, uncommitted edits do not, and a small binary file has a notice. Git includes encoded binary data in the diff. If a large binary takes the diff over 1,000,000 bytes, expect a size warning for the whole comparison instead of individual previews. Close the tab, advance HEAD in the test child and reopen from the same report. Expect a warning instead of patches. Repeat with a missing worktree. Check investigations, blocked work, `ff` and `pr` reports have no button.
 
 ## Markdown and task pickers (mock host only)
 

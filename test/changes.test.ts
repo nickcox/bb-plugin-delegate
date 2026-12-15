@@ -9,15 +9,24 @@ const input = { supervisor: "thr_parent", ...review };
 const patch = "diff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -1 +1 @@\n-old\n+diff --git not a header\n";
 
 async function fixture(gitAvailable = true) {
+  const parent = { id: input.supervisor, projectId: "p" };
   const child = { id: review.child, projectId: "p", parentThreadId: input.supervisor, environmentId: "tree" };
   const env = { id: "tree", projectId: "p", managed: true, isWorktree: true, isGitRepo: true,
     hostLifecycle: "active", lifecycle: { phase: "active" }, status: "ready" };
   const diff = { diff: patch, files: "M\ta\n", truncated: false, mergeBaseRef: review.base };
   const heads: string[] = [];
   const calls: unknown[] = [];
+  const threadReads: string[] = [];
   const { bb, harness } = createFakePluginHost({ pluginId: "delegate", sdk: {
-    threads: { get: async ({ threadId }: { threadId: string }) => threadId === child.id ? child : { id: threadId, projectId: "p" } },
-    environments: { get: async () => env },
+    threads: { get: async ({ threadId }: { threadId: string }) => {
+      threadReads.push(threadId);
+      if (threadId === "thr_rejected") throw new Error("Thread unavailable");
+      return threadId === input.supervisor ? parent : threadId === review.child ? child : null;
+    } },
+    environments: { get: async ({ environmentId }: { environmentId: string }) => {
+      if (environmentId === "missing") throw new Error("Worktree unavailable");
+      return env;
+    } },
     plugins: { callRpc: async ({ method, input, pluginId, outputSchema }) => {
       calls.push({ pluginId, method, input });
       if (!gitAvailable) throw new Error("Git offline");
@@ -26,22 +35,36 @@ async function fixture(gitAvailable = true) {
     } },
   } });
   await plugin(bb);
-  return { child, env, diff, heads, calls, read: (args: unknown = input) => harness.behavior.callRpc("changes", args) };
+  return { parent, child, env, diff, heads, calls, threadReads, read: (args: unknown = input) => harness.behavior.callRpc("changes", args) };
 }
 
 test("only a direct child in the same project and a ready managed worktree can reach Git", async () => {
-  const { read, child, env, calls } = await fixture();
+  const { read, parent, child, env, calls, threadReads } = await fixture();
   assert.equal(reviewSchema.safeParse({ ...review, environmentId: "other" }).success, false);
   for (const bad of [{ child: "../tree" }, { head: "HEAD" }, { base: "abcdef" }, { environmentId: "other" }]) {
     await assert.rejects(read({ ...input, ...bad }));
   }
-  for (const change of [{ parentThreadId: "thr_else" }, { projectId: "other" }, { environmentId: null }]) {
+  assert.match(JSON.stringify(await read({ ...input, child: input.supervisor })), /unavailable/);
+  assert.deepEqual(threadReads, []);
+  for (const id of ["thr_missing", "thr_rejected"]) {
+    assert.match(JSON.stringify(await read({ ...input, child: id })), /unavailable/);
+    assert.match(JSON.stringify(await read({ ...input, supervisor: id })), /unavailable/);
+  }
+  for (const change of [{ parentThreadId: "thr_else" }, { projectId: "other" }, { environmentId: null },
+    { environmentId: "missing" }, { id: "thr_wrong" }]) {
     const saved = { ...child };
     Object.assign(child, change);
     assert.match(JSON.stringify(await read()), /unavailable/);
     Object.assign(child, saved);
   }
-  env.managed = false;
+  for (const change of [{ managed: false }, { status: "pending" }, { lifecycle: { phase: "deleted" } },
+    { hostLifecycle: "inactive" }, { isWorktree: false }, { isGitRepo: false }, { projectId: "other" }, { id: "other" }]) {
+    const saved = { ...env };
+    Object.assign(env, change);
+    assert.match(JSON.stringify(await read()), /unavailable/);
+    Object.assign(env, saved);
+  }
+  parent.projectId = child.projectId = env.projectId = "";
   assert.match(JSON.stringify(await read()), /unavailable/);
   assert.deepEqual(calls, []);
 });
@@ -53,7 +76,7 @@ test("reads committed changes against the recorded base, separating text and bin
   assert.deepEqual(await read(), { files: [{ path: "a", patch }, { path: "image.png", patch: null }] });
   const status = { pluginId: "bb--git", method: "workspaceStatus", input: { environmentId: "tree" } };
   assert.deepEqual(calls, [status, { pluginId: "bb--git", method: "diff", input: {
-    environmentId: "tree", target: { type: "branch_committed", mergeBaseBranch: review.base },
+    environmentId: "tree", maxDiffBytes: 1_000_000, maxFileListBytes: 100_000, target: { type: "branch_committed", mergeBaseBranch: review.base },
   } }, status]);
 });
 
@@ -76,6 +99,11 @@ test("distinguishes empty changes from incomplete or oversized previews", async 
   diff.truncated = true;
   assert.match(JSON.stringify(await read()), /truncated/);
   diff.truncated = false;
+  diff.diff = "é".repeat(500_001);
+  assert.match(JSON.stringify(await read()), /panel limit/);
+  diff.diff = patch;
+  diff.files = "é".repeat(50_001);
+  assert.match(JSON.stringify(await read()), /panel limit/);
   diff.diff = patch.repeat(101);
   diff.files = "M\ta\n".repeat(101);
   assert.match(JSON.stringify(await read()), /100 files/);
