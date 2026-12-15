@@ -284,12 +284,12 @@ Fast-forward parallel branches one at a time, rechecking the destination after e
 
 Do not archive accepted implementation threads unless the work has landed. Archiving removes the worktree after a few minutes. Archive investigation and review threads only after saving their reports and resolving any unexplained changes with the user.
 
-Finish with a short report for each task: the child thread as `@thread:<id>`, the kind, and then:
+Finish with a short report for each task: the child thread as `@thread:<id>` (except in the review row below), the kind, and then:
 
 - for an implementation: the branch, the commits, the checks you ran and their results, how many fix passes it took, whether an independent review ran and what came of it, and anything the user should look at
 - for an investigation: the answers, the evidence they rest on, the recommendation, what remains unknown, and the path to `report.md`
 
-Only for a successful implementation with `land=none` that passed all required reviews, keep the `@thread:<id>` link and add this directive once in the supervisor’s chat report, on its own line without backticks. Replace the placeholders with the implementer’s thread ID, the original worktree starting SHA and the final reviewed HEAD (both full lowercase SHAs). Never put it in tracker updates, investigations, blocked reports or `ff` or `pr` reports.
+Only for a successful implementation with `land=none` that passed all required reviews, put this directive once directly below that task’s heading, before the summary, on its own line without backticks in the supervisor’s chat report. It shows the child link, short reviewed SHA and **View changes**. Don’t repeat the link or reviewed SHA in the chat report. Describe the final commit and list any earlier commits as usual. Keep the child link and all commit IDs in tracker updates. Replace the placeholders with the implementer’s thread ID, the original worktree starting SHA and the final reviewed HEAD (both full lowercase SHAs). Never put it in tracker updates, investigations, blocked reports or `ff` or `pr` reports.
 
 ```text
 ::delegate-changes{child="<thread-id>" base="<starting-sha>" head="<reviewed-sha>"}

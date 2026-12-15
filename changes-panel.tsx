@@ -1,7 +1,8 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
   experimental_Diff as Diff,
   experimental_useAppPanel,
+  useBbNavigate,
   useRpc,
   useSdk,
   type ExperimentalThreadActionTabProps,
@@ -13,25 +14,51 @@ import type { rpcContract } from "./server.ts";
 export const changesTab = { id: "delegate-changes", context: { kind: "thread" }, availability: "action" } as const;
 
 export function ViewChanges({ attributes, message }: PluginMessageDirectiveProps) {
-  const sdk = useSdk();
-  const panel = experimental_useAppPanel();
-  const [failed, setFailed] = useState(false);
   const review = reviewSchema.safeParse(attributes);
   if (!review.success) return <span>Invalid Delegate comparison.</span>;
-  const params = review.data;
+  return <ReviewRow key={`${message.threadId}:${review.data.child}`} supervisor={message.threadId} params={review.data} />;
+}
+
+function ReviewRow({ supervisor, params }: { supervisor: string; params: ReturnType<typeof reviewSchema.parse> }) {
+  const sdk = useSdk();
+  const navigate = useBbNavigate();
+  const panel = experimental_useAppPanel();
+  const [failed, setFailed] = useState(false);
+  const [label, setLabel] = useState<string | null>(null);
+  const childId = params.child;
+  const readChild = useCallback(async () => {
+    const child = await sdk.threads.get({ threadId: childId }).catch(() => null);
+    if (child?.id !== childId || child.parentThreadId !== supervisor) return null;
+    return child.title?.trim().replace(/^Implement:\s*/i, "") || "";
+  }, [sdk, childId, supervisor]);
+  useEffect(() => {
+    let current = true;
+    readChild().then(name => { if (current) setLabel(name); });
+    return () => { current = false; };
+  }, [readChild]);
+
   const open = async () => {
-    const child = await sdk.threads.get({ threadId: params.child }).catch(() => null);
-    const name = child?.id === params.child && child.parentThreadId === message.threadId
-      ? child.title?.trim().replace(/^Implement:\s*/i, "") : null;
+    const name = await readChild();
+    setLabel(name);
     const title = name ? `Changes: ${name}` : "Delegate changes";
     setFailed(!panel.openTab({ tab: changesTab, params, title }));
   };
-  return <>
-    <button type="button" className="rounded-md border px-3 py-1 text-sm hover:bg-muted" onClick={open}>
+  const control = "cursor-pointer rounded-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-current";
+  return <div className="text-sm text-foreground" style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "8px 12px", paddingBlock: 12 }}>
+    {label === null ? <span style={{ overflowWrap: "anywhere" }}>{childId}</span> :
+      <button type="button" className={`${control} text-left underline underline-offset-2`}
+        style={{ minWidth: 0, overflowWrap: "anywhere", whiteSpace: "normal" }}
+        onClick={() => navigate.toThread(childId)}>{label || childId}</button>}
+    <span className="font-mono" title={params.head}>{params.head.slice(0, 10)}</span>
+    <button type="button" className={`${control} inline-flex items-center gap-1.5 border px-2 py-1 font-medium`}
+      style={{ backgroundColor: "color-mix(in srgb, #528aff 19%, transparent)", borderColor: "color-mix(in srgb, #528aff 60%, currentColor)" }} onClick={open}>
+      <svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6">
+        <path d="M4 5h8M8 1v8M4 14h8" strokeLinecap="round" />
+      </svg>
       View changes
     </button>
-    {failed && <span> Could not open this panel. Use the child thread link instead.</span>}
-  </>;
+    {failed && <span role="alert">Could not open this panel. Check the child thread instead.</span>}
+  </div>;
 }
 
 export function ChangesPanel({ params, threadId }: ExperimentalThreadActionTabProps) {

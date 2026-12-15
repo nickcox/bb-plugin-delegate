@@ -11,7 +11,8 @@ test("the report opens the supervisor panel and passes each text patch to bb", a
   const root = require("react-dom/client").createRoot(document.querySelector("#app"));
   const attributes = { child: "thr_child", head: "b".repeat(40), base: "a".repeat(40) };
   const file = { path: "a.ts", patch: "@@ -1 +1 @@\n-old\n+new\n" };
-  let directive, tab, opened, request, rendered;
+  let directive, tab, opened, request, rendered, navigated;
+  let returnedId;
   const rpc = { call: async (...args) => {
     request = args;
     return { files: [file, { path: "logo.png", patch: null }] };
@@ -22,10 +23,11 @@ test("the report opens the supervisor panel and passes each text patch to bb", a
   let title = "  iMPLEMENT:   Review changes  ";
   const sdk = { threads: { get: async ({ threadId }) => {
     if (title === undefined) throw Error("Unavailable");
-    return { id: threadId, parentThreadId, projectId, title };
+    return { id: returnedId ?? threadId, parentThreadId, projectId, title };
   } } };
   global.sdk = {
     useSdk: () => sdk,
+    useBbNavigate: () => ({ toThread: id => { navigated = id; } }),
     definePluginApp: fn => fn, experimental_THREAD_INFO_ROW_GROUPS: {},
     experimental_useAppPanel: () => ({ openTab: options => { opened = options; return true; } }),
     useRpc: () => rpc,
@@ -45,23 +47,48 @@ test("the report opens the supervisor panel and passes each text patch to bb", a
     composer: { customize() {} },
   });
   assert.equal(directive.id, "delegate-changes");
-  await act(() => root.render(h(directive.component, { attributes, message })));
-  const button = document.querySelector("button");
+  const renderReport = async () => act(async () => root.render(h(directive.component, { attributes, message })));
+  await renderReport();
+  const [link, button] = document.querySelectorAll("button");
+  assert.equal(link.textContent, "Review changes");
+  link.click();
+  assert.equal(navigated, attributes.child);
+  assert.equal(opened, undefined);
+  assert.equal(link.nextElementSibling.textContent, attributes.head.slice(0, 10));
+  assert.equal(link.nextElementSibling.nextElementSibling, button);
+  assert.ok(button.querySelector('svg[aria-hidden="true"]'));
+  assert.equal(button.parentElement.style.flexWrap, "wrap");
+  assert.equal(button.parentElement.style.paddingBlock, "12px");
   assert.equal(button.textContent, "View changes");
   await act(async () => button.click());
   assert.equal(opened.title, "Changes: Review changes");
   assert.deepEqual(opened.params, attributes);
   projectId = "target";
   title = "Implement: Target changes";
-  await act(async () => button.click());
+  attributes.child = "thr_target";
+  await renderReport();
+  const target = document.querySelector("button");
+  assert.equal(target.textContent, "Target changes");
+  target.click();
+  assert.equal(navigated, attributes.child);
+  const view = target.parentElement.lastElementChild;
+  await act(async () => view.click());
   assert.equal(opened.title, "Changes: Target changes");
   parentThreadId = "thr_other";
-  await act(async () => button.click());
+  await act(async () => view.click());
   assert.equal(opened.title, "Delegate changes");
+  assert.deepEqual([...document.querySelectorAll("button")], [view]);
   parentThreadId = message.threadId;
+  returnedId = "thr_wrong";
+  await act(async () => view.click());
+  assert.equal(opened.title, "Delegate changes");
+  assert.doesNotMatch(document.body.textContent, /Target changes/);
+  returnedId = undefined;
   for (title of [null, "  ", "Implement:   ", undefined]) {
     opened = null;
-    await act(async () => button.click());
+    await act(async () => view.click());
+    assert.equal(view.parentElement.firstElementChild.textContent, attributes.child);
+    assert.equal(document.querySelectorAll("button").length, title === undefined ? 1 : 2);
     assert.equal(opened.title, "Delegate changes");
     assert.deepEqual(opened.params, attributes);
   }
