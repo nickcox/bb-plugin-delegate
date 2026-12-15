@@ -289,8 +289,6 @@ Only for a successful implementation with `land=none` that passed all required r
 ::delegate-changes{child="<thread-id>" base="<starting-sha>" head="<reviewed-sha>"}
 ```
 
-After completing a task, suggest one concrete next step if there’s a useful one. Don’t invent follow-up work or start it without the user’s agreement.
-
 When all tasks are done, send a push notification that the work is ready.
 
 For tracked work, add the report and set the final status using the adapter if writes are allowed. Mark a task done when its implementation has landed or its investigation is complete and accepted. An accepted branch that was not landed or a pull request that is still open stays in review. If a tracker update failed, tell the user which update failed.

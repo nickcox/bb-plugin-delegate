@@ -316,6 +316,7 @@ const DELEGATION_COMMON = [
   "When you delegate, say in one or two lines what you are delegating and why, then go ahead without waiting for a reply.",
   "An explicit user request to do the work yourself overrides this policy for that task, even under strict.",
   "Handle conversation, planning and questions you can answer from existing knowledge without delegating.",
+  "When a discussion, investigation or task reaches a natural conclusion, suggest one concrete next action if there’s a useful one. When there are several meaningful alternatives and the choice belongs to the user, prefer `AskUserQuestion` if available. Don’t invent follow-up work or start it without the user’s agreement.",
 ];
 
 /**

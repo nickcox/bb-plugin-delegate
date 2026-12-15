@@ -228,8 +228,19 @@ test("investigation and review have their own defaults", () => {
   assert.equal(resolved.values.delegation, "prefer");
 });
 
-test("the delegation policy is added unless it is off, and strict forbids project edits", () => {
+test("off adds no delegation instructions", () => {
   assert.equal(delegationInstructions("off"), null);
+});
+
+test("prefer and strict suggest a useful next action without starting it", () => {
+  const instruction =
+    "When a discussion, investigation or task reaches a natural conclusion, suggest one concrete next action if there’s a useful one. When there are several meaningful alternatives and the choice belongs to the user, prefer `AskUserQuestion` if available. Don’t invent follow-up work or start it without the user’s agreement.";
+  for (const mode of ["prefer", "strict"] as const) {
+    assert.ok(delegationInstructions(mode)?.includes(instruction), mode);
+  }
+});
+
+test("prefer allows trivial edits and strict forbids project edits", () => {
   assert.match(delegationInstructions("prefer") ?? "", /trivial edit/);
   assert.match(delegationInstructions("strict") ?? "", /do not change project files yourself/);
   assert.match(delegationInstructions("prefer") ?? "", /kind=investigate/);
