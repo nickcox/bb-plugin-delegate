@@ -13,7 +13,7 @@ import {
   definePluginApp,
   experimental_THREAD_INFO_ROW_GROUPS as ROW_GROUPS,
 } from "@get-bb/plugin-sdk/app";
-import { defaultSource, sendDelegate } from "./composer.ts";
+import { defaultSource } from "./composer.ts";
 import { changesTab, ChangesPanel, ViewChanges } from "./changes-panel.tsx";
 import { ICON } from "./fields.tsx";
 import {
@@ -23,6 +23,7 @@ import {
   ProjectOverridesSection,
 } from "./settings-surfaces.tsx";
 import {
+  sendFromComposer,
   targetForComposer,
   openRunDialog,
   DelegateButton,
@@ -76,7 +77,7 @@ export default definePluginApp((app) => {
         // The skill reads the saved settings itself, so the message carries
         // only the task.
         run: ({ composer }) =>
-          sendDelegate(composer, {
+          sendFromComposer(composer, {
             settingsText: "",
             kind: "auto",
             source: defaultSource(composer),

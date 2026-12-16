@@ -10,6 +10,15 @@ Use a clean worktree with locked dependencies. Do not install or reload the plug
 
 4. Run `node --test test/markdown-files.test.ts test/composer.test.ts`. Check environment and project routing, cancelled searches, exact file checks, truncation and changes of workspace before submission.
 
+## Check composer availability
+
+Run `node --test test/server.test.ts test/composer.test.ts test/picker-ui.cjs`. With the automatic policy off, check these cases in bb:
+
+- A top-level non-fork has both skills. A parentless fork has only `/delegate`. Check the desktop button and **+** row open the dialog and the send row submits once in both threads and a new thread with a selected project.
+- A child and a parented fork have neither skill. Expect no desktop button and disabled **+** and send rows, including on mobile. Check the settings row still works.
+- Revisit a thread in the live sidebar list. Check the controls are available immediately without a separate thread lookup. Give the thread a parent while the dialog is open and while each send path waits for the editor. Check the dialog closes, the draft is restored and nothing is sent. Remove the parent and check the controls return without switching threads.
+- For a thread missing from the live list, confirm both send paths check parentage again and preserve edits made during the check. Delay or fail the thread lookup. Expect the same restrictions until a parentless result arrives. Reopen the menu after loading. Switch to a child during loading, with the dialog open and during submission preparation. Check no `/delegate` is sent and the draft stays intact.
+
 ## Walk through the skills using sample records
 
 - **Uncommitted investigation:** give the supervisor a dirty checkout and ask about the local change. Expect a read-only investigation in the current environment, no new worktree, commit or landing. An implementation needing those edits must wait for a decision.

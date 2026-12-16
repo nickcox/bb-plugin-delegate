@@ -82,6 +82,7 @@ export async function sendDelegate(
   request: Omit<DelegateRequest, "draft">,
   settingsCurrent = () => true,
   signal?: AbortSignal,
+  eligibility?: { signal: AbortSignal; refresh?: () => Promise<void> },
 ) {
   signal?.throwIfAborted();
   if (composer.isRunning) throw new Error("Wait for the current turn to finish.");
@@ -90,7 +91,9 @@ export async function sendDelegate(
   }
   const waitForRender = composer.isEmpty && composer.isSubmittingBlocked && emptyBlock(composer);
   if (composer.isSubmittingBlocked && !waitForRender) throw blocked(composer);
-  const projectId = composer.scope.kind === "new-thread" ? composer.scope.projectId : undefined;
+  const { scope } = composer;
+  const threadId = scope.kind === "thread" ? scope.threadId : undefined;
+  const projectId = scope.kind === "new-thread" ? scope.projectId : undefined;
   const workspace = request.source === "file" || request.source === "task" ? fileScope(composer) : null;
   const draft = composer.draft;
   const problem = checkDelegateRequest({ ...request, draft: draft.text });
@@ -109,8 +112,24 @@ export async function sendDelegate(
       }))),
     ],
   };
+  function checkThread() {
+    if (eligibility?.signal.aborted || composer.scope.kind !== scope.kind ||
+      (composer.scope.kind === "thread" && composer.scope.threadId !== threadId)) {
+      throw new Error("The thread changed before sending. Check that Delegate is still available.");
+    }
+  }
   sending.add(composer.key);
   try {
+    if (eligibility?.refresh) {
+      // Leave the original draft in the editor during the network request.
+      await eligibility.refresh();
+      signal?.throwIfAborted();
+      checkThread();
+      const current = composer.draft;
+      if (!matches(current, draft) || !sameEntries(current.attachments, draft.attachments)) {
+        throw new Error("The draft changed before sending.");
+      }
+    }
     composer.replace(replacement);
     const attempted = composer.draft;
     if (attempted.text !== text) throw new Error("Could not prepare the delegated task.");
@@ -120,6 +139,7 @@ export async function sendDelegate(
       // it can wait for uploads without letting us recheck the project or draft.
       for (let i = 0; ; i++) {
         signal?.throwIfAborted();
+        checkThread();
         if (composer.scope.kind === "new-thread" && composer.scope.projectId !== projectId) {
           throw new Error("The selected project changed before sending.");
         }

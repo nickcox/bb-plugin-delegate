@@ -5,7 +5,7 @@ const bundle = require("node:path").resolve("node_modules/.picker-test/bundle.cj
 async function loadDialog() {
   await require("esbuild").build({
     stdin: {
-      contents: 'export * from "./run-dialog.tsx"; export { DEFAULT_SETTINGS } from "./settings.ts";',
+      contents: 'export { default as register } from "./app.tsx"; export * from "./run-dialog.tsx"; export { DEFAULT_SETTINGS } from "./settings.ts";',
       resolveDir: process.cwd(),
     },
     bundle: true, platform: "node", format: "cjs", jsx: "automatic",
@@ -13,7 +13,11 @@ async function loadDialog() {
     plugins: [{ name: "fake-bb", setup(build) {
       build.onResolve({ filter: /^@get-bb\/plugin-sdk\/app$/ }, () => ({ path: "sdk", namespace: "fake" }));
       build.onLoad({ filter: /.*/, namespace: "fake" }, () => ({ contents: `
+        export const definePluginApp = register => register, experimental_THREAD_INFO_ROW_GROUPS = {},
+          experimental_Diff = null, experimental_useAppPanel = null, useBbNavigate = null,
+          experimental_ThreadContextCardRow = null;
         export const useComposer = () => global.composer, useComposers = () => [global.composer],
+          experimental_useSidebarThreads = () => ({ status: 'ready', threads: global.sidebar }),
           useSdk = () => global.sdk, useRpc = () => global.rpc,
           useRealtime = (_, refresh) => { global.refreshSettings = refresh; },
           experimental_Icon = () => null, experimental_ProviderModelPicker = ({ value, onChange }) =>
@@ -35,7 +39,7 @@ test("Markdown and task pickers in the run dialog", async t => {
   global.ResizeObserver = class { observe() {} disconnect() {} };
   const { screen, waitFor } = require("@testing-library/dom");
   const user = require("@testing-library/user-event").default.setup();
-  const { RunDialogOverlay, openRunDialog, DEFAULT_SETTINGS } = await loadDialog();
+  const { register, RunDialogOverlay, openRunDialog, DEFAULT_SETTINGS } = await loadDialog();
   const sent = [];
   global.composer = {
     scope: { kind: "thread", threadId: "t" }, key: "c", selection: null, text: "draft", isEmpty: false,
@@ -52,7 +56,7 @@ test("Markdown and task pickers in the run dialog", async t => {
   const slowRead = Promise.withResolvers();
   let searching, reading, offline = false;
   global.sdk = {
-    threads: { get: async () => ({ environmentId: "e" }) },
+    threads: { get: async () => ({ environmentId: "e", parentThreadId: null }) },
     environments: {
       get: async ({ environmentId }) => ({ id: environmentId, projectId: "p", hostId: "remote", path: "/tree", status: "ready", isWorktree: true }),
       paths: async ({ query, signal }) => {
@@ -71,8 +75,140 @@ test("Markdown and task pickers in the run dialog", async t => {
   };
   const root = require("react-dom/client").createRoot(document.getElementById("app"));
   t.after(() => { root.unmount(); window.close(); });
+  global.sidebar = [{ id: 't', parentThreadId: null }];
+  let controls;
+  register({ slots: new Proxy({}, { get: () => () => {} }), composer: { customize: config => { controls = config; } } });
+  const plus = controls.plusMenu[0], quick = controls.sendMenu[0];
+  const render = () => require('react-dom').flushSync(() => root.render(require('react').createElement(RunDialogOverlay)));
+  await t.test('composer actions require a confirmed parentless thread or a resolved new project', async t => {
+    const composer = global.composer;
+    const { get } = global.sdk.threads;
+    const late = Promise.withResolvers();
+    global.sdk.threads.get = async ({ threadId }) => {
+      if (threadId === 'loading') return late.promise;
+      if (threadId === 'offline') throw Error('offline');
+      return { parentThreadId: threadId.startsWith('child') ? 'parent' : null };
+    };
+    const { createElement: h, Fragment } = require('react');
+    const show = scope => {
+      composer.scope = scope;
+      require('react-dom').flushSync(() => root.render(h(Fragment, null, h(RunDialogOverlay), h(controls.actions[0].component))));
+    };
+    const button = () => screen.queryByRole('button', { name: 'Delegate…' });
+    for (const threadId of ['loading', 'child', 'child-fork', 'offline']) {
+      show({ kind: 'thread', threadId });
+      if (threadId === 'child') late.resolve({ parentThreadId: null });
+      await new Promise(resolve => setTimeout(resolve, 0));
+      assert.equal(button(), null);
+      for (const row of [plus, quick]) {
+        assert.ok(row.disabled(composer));
+        await row.run({ composer });
+      }
+      assert.equal(screen.queryByRole('dialog'), null);
+      assert.equal(composer.draft.text, 'draft');
+      assert.deepEqual(sent, []);
+    }
+    for (const scope of [{ kind: 'thread', threadId: 'top' }, { kind: 'thread', threadId: 'fork' },
+      { kind: 'new-thread', projectId: 'p' }]) {
+      show(scope);
+      await waitFor(() => assert.ok(button()));
+      assert.equal(plus.disabled(composer), false);
+      assert.equal(quick.disabled(composer), false);
+      await quick.run({ composer });
+      assert.match(sent.pop(), /^\/delegate/);
+      composer.draft = { text: 'draft', mentions: [], attachments: [] };
+      if (scope.threadId === 'top') await user.click(button());
+      else plus.run({ composer });
+      await screen.findByRole('dialog');
+      show({ kind: 'thread', threadId: 'child' });
+      assert.equal(screen.queryByRole('dialog'), null);
+    }
+    await t.test('live reparenting cancels pending sends and return visits need no lookup', async () => {
+      let reads = 0;
+      global.sdk.threads.get = async () => { reads++; return { parentThreadId: null }; };
+      const scope = { kind: 'thread', threadId: 't' };
+      const update = parentThreadId => {
+        global.sidebar = [{ id: 't', parentThreadId }];
+        show(scope);
+      };
+      show(scope);
+      assert.ok(button());
+      show({ kind: 'new-thread', projectId: null });
+      assert.equal(button(), null);
+      show(scope);
+      assert.ok(button());
+      assert.equal(plus.disabled(composer), false);
+      assert.equal(quick.disabled(composer), false);
+      const empty = { text: '', mentions: [], attachments: [] };
+      Object.assign(composer, { draft: empty, text: '', isEmpty: true, isSubmittingBlocked: true,
+        submittingBlockedReason: 'Type a message first.' });
+      for (const row of [quick, plus]) {
+        const pending = row.run({ composer });
+        if (row === plus) {
+          await screen.findByLabelText('Task');
+          await user.click(screen.getByRole('button', { name: 'Delegate' }));
+        }
+        assert.match(composer.draft.text, /^\/delegate/);
+        update('parent');
+        assert.equal(button(), null);
+        assert.equal(screen.queryByRole('dialog'), null);
+        assert.ok(plus.disabled(composer) && quick.disabled(composer));
+        await quick.run({ composer });
+        plus.run({ composer });
+        update(null);
+        assert.ok(button());
+        assert.equal(plus.disabled(composer), false);
+        if (row === quick) await assert.rejects(pending, /thread changed/);
+        await waitFor(() => assert.deepEqual(composer.draft, empty));
+        assert.deepEqual(sent, []);
+        assert.equal(screen.queryByRole('dialog'), null);
+      }
+      assert.equal(reads, 0);
+      Object.assign(composer, { draft: { ...empty, text: 'draft' }, text: 'draft', isEmpty: false, isSubmittingBlocked: false });
+    });
+    await t.test('missing live entry is checked again before either send', async () => {
+      for (const row of [quick, plus]) {
+        let parentThreadId = null;
+        global.sdk.threads.get = async () => ({ parentThreadId });
+        show({ kind: 'thread', threadId: row.label });
+        await waitFor(() => assert.ok(button()));
+        parentThreadId = 'parent';
+        if (row === plus) {
+          plus.run({ composer });
+          await screen.findByLabelText('Task');
+          await user.click(screen.getByRole('button', { name: 'Delegate' }));
+        } else await assert.rejects(quick.run({ composer }), /child threads/);
+        await waitFor(() => assert.equal(button(), null));
+        assert.equal(screen.queryByRole('dialog'), null);
+        assert.equal(composer.draft.text, 'draft');
+        assert.deepEqual(sent, []);
+      }
+    });
+    await t.test('live parentage overrides a pending fallback and preserves edits', async () => {
+      const pending = Promise.withResolvers();
+      global.sdk.threads.get = async () => ({ parentThreadId: null });
+      const scope = { kind: 'thread', threadId: 'missing' };
+      show(scope);
+      await waitFor(() => assert.ok(button()));
+      global.sdk.threads.get = () => pending.promise;
+      const sending = quick.run({ composer });
+      assert.equal(composer.draft.text, 'draft');
+      composer.draft = { ...composer.draft, text: 'edited' };
+      global.sidebar = [...global.sidebar, { id: 'missing', parentThreadId: 'parent' }];
+      show(scope);
+      pending.resolve({ parentThreadId: null });
+      await assert.rejects(sending, { name: 'AbortError' });
+      assert.equal(composer.draft.text, 'edited');
+      assert.equal(button(), null);
+      assert.deepEqual(sent, []);
+      composer.draft = { ...composer.draft, text: 'draft' };
+    });
+    global.sdk.threads.get = get;
+    composer.scope = { kind: 'thread', threadId: 't' };
+  });
+  render();
+  await waitFor(() => assert.equal(plus.disabled(global.composer), false));
   openRunDialog(global.composer);
-  root.render(require("react").createElement(RunDialogOverlay));
   const task = await screen.findByLabelText("Task");
   await user.selectOptions(task, "file");
   const input = screen.getByLabelText("File path");
@@ -461,6 +597,8 @@ test("Markdown and task pickers in the run dialog", async t => {
     };
   };
   const count = sent.length;
+  render();
+  await waitFor(() => assert.equal(plus.disabled(global.composer), false));
   openRunDialog(global.composer);
   await user.selectOptions(await screen.findByLabelText("Task"), "file");
   await user.type(screen.getByLabelText("File path"), "plan.md");

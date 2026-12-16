@@ -748,6 +748,9 @@ test("top-level threads are asked to delegate; implementer threads and side chat
   const harness = await setUp();
   const fresh = await harness.behavior.resolveAgentConfiguration(context({}));
   assert.equal(fresh?.instructions ?? null, null, "off until the user turns it on");
+  assert.deepEqual(fresh?.skills, ["delegate", "catch-up"]);
+  const fork = await harness.behavior.resolveAgentConfiguration(context({ originKind: "fork" }));
+  assert.deepEqual(fork?.skills, ["delegate"]);
   const result = await harness.behavior.runCli(
     ["set", "delegation", "prefer", "--level", "global"],
     {},

@@ -4,7 +4,9 @@
 
 ## Task sources
 
-Start in a top-level thread that isn’t a fork. You can use both `/delegate` and `/catch-up` there. Children and forks still get `/delegate`, but not `/catch-up` or the automatic delegation policy.
+Start in a top-level thread that isn’t a fork. You can use both `/delegate` and `/catch-up` there, even with the automatic delegation policy off. A fork without a parent gets `/delegate` only. Children, including forks with a parent, get neither skill. The automatic policy doesn’t apply to children or forks.
+
+In a child thread, the Delegate button is hidden. bb still shows the **+** and send menu entries, but disables them. Delegate follows parent changes in bb’s live thread list. If the thread isn’t listed, Delegate checks its parent when you open the thread and again before sending. The controls are unavailable while the initial check runs or if it fails. Reopen an already open menu to see the updated options.
 
 Running `/delegate` makes the current thread the supervisor. You authorise it to start child threads and worktrees, send messages to the children and have implementers commit on their worktree branches. Children consume provider quota and normally inherit the supervisor’s permission mode, adjusted for the child provider. [Landing](#landing) and [tracker updates](#task-trackers) have separate settings.
 

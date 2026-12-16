@@ -59,7 +59,7 @@ The supervisor keeps its task records under `$BB_THREAD_STORAGE/delegate/<task>/
 
 ## SDK compatibility
 
-bb bundles the plugin SDK. Delegate requires SDK 0.6.157 or later and pins 0.6.157 for development in [package.json](package.json). The context card row, app overlays and provider picker use experimental APIs that may change after a bb update.
+bb bundles the plugin SDK. Delegate requires SDK 0.6.157 or later and pins 0.6.157 for development in [package.json](package.json). The context card row, app overlays, live sidebar thread list and provider picker use experimental APIs that may change after a bb update.
 
 The composer API reports a block message but no reason code or upload count. [composer.ts](composer.ts) waits briefly only for bb’s two recognised empty-editor messages. Delegate can’t detect an upload independently if bb doesn’t report a block.
 

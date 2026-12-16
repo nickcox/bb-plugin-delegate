@@ -193,6 +193,19 @@ test("the shared send path guards active turns before replacement and again befo
   assert.equal(waiting.sent.length, 0);
 });
 
+test("changing threads while the editor updates cancels a conversation send", async () => {
+  const composer = {
+    ...fakeComposer(empty),
+    scope: { kind: "thread" as const, threadId: "top", projectId: "p", environmentId: "env" },
+  };
+  const sending = sendDelegate(composer, { ...request, source: "conversation" });
+  composer.scope.threadId = "child";
+  composer.isSubmittingBlocked = false;
+  await assert.rejects(sending, /thread changed/);
+  assert.deepEqual(composer.draft, empty);
+  assert.equal(composer.sent.length, 0);
+});
+
 test("a project change during the readiness wait cancels the pending send", async () => {
   const composer = fakeComposer(empty);
   const sending = sendDelegate(composer, fileRequest);

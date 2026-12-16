@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { useComposer, useComposers, useSdk, type PluginComposerApi } from "@get-bb/plugin-sdk/app";
+import { experimental_useSidebarThreads, useComposer, useComposers, useSdk, type PluginComposerApi } from "@get-bb/plugin-sdk/app";
 import { fileScope, fileWorkspace, markdownPath, normalisePath, validateMarkdownFile } from "./markdown-files.ts";
 import { MarkdownPicker } from "./markdown-picker.tsx";
 import { TaskPicker, useTaskPicker } from "./task-picker.tsx";
@@ -41,19 +41,81 @@ const KIND_LABELS: Record<TaskKind, string> = {
   investigate: "Investigate",
 };
 
-/** The thread or project a composer delegates from; null for other editors. */
+// Menu predicates cannot use hooks. Publish live parentage from the overlay,
+// including on mobile where the desktop button may not mount.
+const parentless = new Map<string, { signal: AbortSignal; refresh?: () => Promise<void> }>();
+const eligibilityListeners = new Set<() => void>();
+function subscribeEligibility(listener: () => void) {
+  eligibilityListeners.add(listener);
+  return () => { eligibilityListeners.delete(listener); };
+}
+
+function CheckParent({ threadId, threads }: {
+  threadId: string;
+  threads: ReturnType<typeof experimental_useSidebarThreads>["threads"] | undefined;
+}) {
+  const sdk = useSdk();
+  const parentId = useMemo(() => threads?.find(thread => thread.id === threadId)?.parentThreadId,
+    [threads, threadId]);
+  useLayoutEffect(() => {
+    const controller = new AbortController();
+    const { signal } = controller;
+    function allow(refresh?: () => Promise<void>) {
+      parentless.set(threadId, { signal, refresh });
+      for (const listener of eligibilityListeners) listener();
+    }
+    function revoke() {
+      controller.abort();
+      if (parentless.delete(threadId)) {
+        for (const listener of eligibilityListeners) listener();
+      }
+    }
+    // The default sidebar view includes active threads only. For a missing
+    // thread, confirm the result again at send time as there is no live entry.
+    async function refresh() {
+      try {
+        const thread = await sdk.threads.get({ threadId, signal });
+        signal.throwIfAborted();
+        if (thread.parentThreadId !== null) throw new Error("Delegate is unavailable in child threads.");
+      } catch (error) {
+        if (!signal.aborted) revoke();
+        throw error;
+      }
+    }
+    if (parentId === null) allow();
+    if (parentId === undefined) {
+      void refresh().then(() => { if (!signal.aborted) allow(refresh); }, () => {});
+    }
+    return revoke;
+  }, [sdk, threadId, parentId]);
+  return null;
+}
+
+/** Only threads with the skill and new threads with a selected project. */
 export function targetForComposer(composer: PluginComposerApi): Target | null {
   const scope = composer.scope;
-  if (scope.kind === "thread") return { threadId: scope.threadId };
+  if (scope.kind === "thread" && parentless.has(scope.threadId)) return { threadId: scope.threadId };
   if (scope.kind === "new-thread" && scope.projectId !== null) {
     return { projectId: scope.projectId };
   }
   return null;
 }
 
+export function sendFromComposer(
+  composer: PluginComposerApi,
+  request: Parameters<typeof sendDelegate>[1],
+  isCurrent?: () => boolean,
+  signal?: AbortSignal,
+) {
+  const target = targetForComposer(composer);
+  if (!target) return;
+  const eligibility = target.threadId === undefined ? undefined : parentless.get(target.threadId);
+  return sendDelegate(composer, request, isCurrent, signal, eligibility);
+}
+
 // --- Composer button, dialog and menu rows ----------------------------------
 
-type RunDialogTarget = { composerKey: string; pending?: AbortController };
+type RunDialogTarget = { composerKey: string; threadId?: string; pending?: AbortController };
 let openRunDialogTarget: RunDialogTarget | null = null;
 const runDialogListeners = new Set<() => void>();
 function setRunDialogTarget(target: RunDialogTarget | null) {
@@ -63,14 +125,16 @@ function setRunDialogTarget(target: RunDialogTarget | null) {
 }
 
 export function openRunDialog(composer: PluginComposerApi) {
-  if (targetForComposer(composer) !== null) {
-    setRunDialogTarget({ composerKey: composer.key });
+  const target = targetForComposer(composer);
+  if (target !== null) {
+    setRunDialogTarget({ composerKey: composer.key, threadId: target.threadId });
   }
 }
 
 export function DelegateButton() {
   const composer = useComposer();
-  if (targetForComposer(composer) === null) return null;
+  const available = useSyncExternalStore(subscribeEligibility, () => targetForComposer(composer) !== null);
+  if (!available) return null;
   return (
     <Button
       variant="ghost"
@@ -99,22 +163,28 @@ export function RunDialogOverlay() {
     },
     () => openRunDialogTarget,
   );
-  return target === null ? null : <RunDialog target={target} />;
+  const composers = useComposers();
+  const { threads, status } = experimental_useSidebarThreads();
+  const threadIds = new Set(composers.flatMap(({ scope }) => scope.kind === "thread" ? [scope.threadId] : []));
+  const composer = composers.find(({ key }) => key === target?.composerKey);
+  const available = useSyncExternalStore(subscribeEligibility, () => {
+    if (!composer || !target) return false;
+    const current = targetForComposer(composer);
+    return current !== null && current.threadId === target.threadId;
+  });
+  useEffect(() => {
+    if (target && !available && openRunDialogTarget === target) setRunDialogTarget(null);
+  }, [available, target]);
+  return <>
+    {Array.from(threadIds, id => <CheckParent key={id} threadId={id} threads={status === "ready" ? threads : undefined} />)}
+    {available && target && composer && <RunDialog target={target} composer={composer} />}
+  </>;
 }
 
-function RunDialog({ target }: { target: RunDialogTarget }) {
-  // The menu item can unmount as its menu closes. Look up the live composer
-  // by the key captured when the user opened the dialog.
-  const composer = useComposers().find(({ key }) => key === target.composerKey);
+function RunDialog({ target, composer }: { target: RunDialogTarget; composer: PluginComposerApi }) {
   const close = () => {
     if (openRunDialogTarget === target) setRunDialogTarget(null);
   };
-  useEffect(() => {
-    if (composer === undefined && openRunDialogTarget === target) {
-      setRunDialogTarget(null);
-    }
-  }, [composer, target]);
-  if (composer === undefined) return null;
   return (
     <Dialog open onOpenChange={(open) => { if (!open) close(); }}>
       <DialogContent className="max-h-[90vh] max-w-lg overflow-y-auto"
@@ -210,7 +280,9 @@ function DelegateForm({ dialog, composer, onClose }: {
         if (controller.signal.aborted || fileScope(composer) !== scope || !isCurrent()) return;
         checking.current = null;
       }
-      await sendDelegate(composer, {
+      const current = targetForComposer(composer);
+      if (!current || current.threadId !== target.threadId || current.projectId !== target.projectId) return;
+      await sendFromComposer(composer, {
         settingsText: runArguments(settings.values, run, kind, source, task.selectedTracker),
         kind,
         source,
