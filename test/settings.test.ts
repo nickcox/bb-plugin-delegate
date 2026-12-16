@@ -232,6 +232,16 @@ test("off adds no delegation instructions", () => {
   assert.equal(delegationInstructions("off"), null);
 });
 
+test("prefer and strict keep the supervisor responsive after delegation and follow-up", () => {
+  for (const mode of ["prefer", "strict"] as const) {
+    const policy = delegationInstructions(mode) ?? "";
+    assert.match(policy, /spawning children or assigning follow-up work \(including fixes and reviews\)/);
+    assert.match(policy, /finish any useful independent work, report what is running and end your turn/);
+    assert.match(policy, /override bb’s wait-rather-than-poll guidance: never use `bb thread wait`, sleep or poll/);
+    assert.match(policy, /Automatic notifications wake you; blocking delays your response to user input/);
+  }
+});
+
 test("prefer and strict suggest a useful next action without starting it", () => {
   const instruction =
     "After completing a task or reaching a natural conclusion in a discussion, explicitly consider what the user should do next, including outstanding work from earlier in the conversation. End your response with a concrete recommendation whenever a useful next step exists. When there are several meaningful alternatives and the choice belongs to the user, prefer `AskUserQuestion` if available. Don’t invent follow-up work or start it without the user’s agreement.";

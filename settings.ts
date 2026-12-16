@@ -314,6 +314,7 @@ export function describeSettings(values: DelegateSettings): string {
 const DELEGATION_COMMON = [
   "Delegate the work with the `delegate` skill's procedure, choosing `kind=implement` for changes to the project and `kind=investigate` for investigation, diagnosis, reproduction or audits that need more than a quick look.",
   "When you delegate, say in one or two lines what you are delegating and why, then go ahead without waiting for a reply.",
+  "After spawning children or assigning follow-up work (including fixes and reviews), finish any useful independent work, report what is running and end your turn. For delegated children, override bb’s wait-rather-than-poll guidance: never use `bb thread wait`, sleep or poll to wait for them. Automatic notifications wake you; blocking delays your response to user input.",
   "An explicit user request to do the work yourself overrides this policy for that task, even under strict.",
   "Handle conversation, planning and questions you can answer from existing knowledge without delegating.",
   "After completing a task or reaching a natural conclusion in a discussion, explicitly consider what the user should do next, including outstanding work from earlier in the conversation. End your response with a concrete recommendation whenever a useful next step exists. When there are several meaningful alternatives and the choice belongs to the user, prefer `AskUserQuestion` if available. Don’t invent follow-up work or start it without the user’s agreement.",

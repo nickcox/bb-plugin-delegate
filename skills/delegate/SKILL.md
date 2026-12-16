@@ -193,7 +193,11 @@ bb delegate spawn --json --role implement \
   --prompt "$(cat "$BB_THREAD_STORAGE/delegate/<task>/brief.md")"
 ```
 
-For every spawn, including reviews, save `id`, `profile`, `overrides` and `overrideReason` immediately. If `environmentId` is null, mark it pending and read `bb thread show <id> --json` after setup. Save `thread.environmentId` once available. Never pass null to another command or spawn a replacement because setup is pending. For tracked work, attach the child to the corresponding task if the adapter supports it and writes are allowed. bb wakes you when a child finishes, fails or is blocked, so end your turn (or work on another task) instead of polling.
+For every spawn, including reviews, save `id`, `profile`, `overrides` and `overrideReason` immediately. If `environmentId` is null, mark it pending and read `bb thread show <id> --json` after setup. Save `thread.environmentId` once available. Never pass null to another command or spawn a replacement because setup is pending. For tracked work, attach the child to the corresponding task if the adapter supports it and writes are allowed.
+
+After spawning children or assigning follow-up work (including fixes and reviews), finish any useful independent work, report what is running and end your turn. Automatic notifications wake you when a child finishes, fails or is blocked. Blocking delays your response to user input.
+
+For delegated children, this overrides bb’s general advice to wait rather than poll. Never use `bb thread wait`, sleep or poll to wait for them. You can still check status during setup or to catch up.
 
 ## 3. Review
 
