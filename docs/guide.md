@@ -162,6 +162,7 @@ After an interruption, the supervisor compares those records with thread history
 For each key, a one-run choice takes precedence over the thread setting, then the project setting, then the value for all projects. The plugin default applies if you haven’t set a value. The supervisor reads settings before planning and again before starting each child.
 
 - **Settings → Installed plugins → Delegate** sets values for all projects. Reset restores the plugin default. **Projects with their own values** lists project overrides and lets you remove them.
+- In the **Delegate** run dialog, select **thread** or **project** to edit saved defaults. A new thread with a selected project offers only **project**. Close settings to return to the run. Saved defaults apply to fields you haven’t changed for this run. Thread values still take precedence over project values.
 - The **Delegate** row in the thread context card shows the implementer model and pass limit. Open it to change thread or project values. Reset removes the override so the next level applies.
 - **More settings** in the saved settings forms contains the pass and concurrency limits, tracker updates and custom guide. Choose a tracker to see update options, or **Custom** for the guide.
 

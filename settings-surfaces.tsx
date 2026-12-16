@@ -78,34 +78,45 @@ function LevelSettings({
   );
 }
 
-function SettingsDialog({
+export function SettingsDialog({
+  initialLevel = "thread",
+  projectOnly = false,
+  returnFocus,
+  saving = false,
   open,
   onOpenChange,
   settings,
   error,
   update,
 }: {
+  initialLevel?: "thread" | "project";
+  projectOnly?: boolean;
+  returnFocus?: HTMLButtonElement;
+  saving?: boolean;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   settings: SettingsView;
   error: string | null;
   update: Update;
 }) {
-  const [level, setLevel] = useState<"thread" | "project">("thread");
+  const [level, setLevel] = useState(initialLevel);
+  const tabs = projectOnly ? ["project"] as const : ["thread", "project"] as const;
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[90vh] max-w-lg overflow-y-auto">
+      <DialogContent className="max-h-[90vh] max-w-lg overflow-y-auto"
+        onAfterCloseAutoFocus={() => { if (returnFocus?.isConnected) returnFocus.focus(); }}>
         <DialogHeader>
           <DialogTitle>Delegate settings</DialogTitle>
           <DialogDescription>
-            Used when this thread runs /delegate. A value set for the thread
-            takes precedence over one set for the project, which takes
-            precedence over the value for all projects (Settings → Installed
-            plugins → Delegate).
+            {projectOnly ? "Project values take precedence over defaults for all projects."
+              : <>Used when this thread runs /delegate. A value set for the thread
+                takes precedence over one set for the project, which takes
+                precedence over the value for all projects (Settings → Installed
+                plugins → Delegate).</>}
           </DialogDescription>
         </DialogHeader>
         <div role="tablist" className="flex gap-1">
-          {(["thread", "project"] as const).map((option) => (
+          {tabs.map((option) => (
             <Button
               key={option}
               role="tab"
@@ -120,6 +131,7 @@ function SettingsDialog({
           ))}
         </div>
         <LevelSettings level={level} settings={settings} update={update} />
+        {saving && <p role="status" className="text-sm text-muted-foreground">Saving settings…</p>}
         {error === null ? null : (
           <p role="alert" className="text-sm text-destructive">
             {error}

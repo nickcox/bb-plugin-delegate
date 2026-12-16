@@ -1,5 +1,5 @@
 // Each target owns a separate result. Reads and saves can both return settings,
-// but only a later save can clear a save error.
+// but a background refresh must not clear a save error.
 export function latestResult<T>() {
   let version = 0;
   let saveVersion = 0;
@@ -17,23 +17,38 @@ export function latestResult<T>() {
       listeners.add(listener);
       return () => { listeners.delete(listener); };
     },
-    async request(load: () => Promise<T>) {
+    async request(load: () => Promise<T>, acknowledgeSaveError = false) {
       const mine = ++version;
       try {
         const value = await load();
-        if (mine === version) publish({ value, error: null });
+        if (mine === version) publish({ value, error: null, ...(acknowledgeSaveError && { saveError: null }) });
       } catch (cause) {
         if (mine === version) publish({ error: message(cause) });
       }
     },
-    async save(update: () => Promise<T>) {
+    async save(update: () => Promise<T>, refreshIfSuperseded?: () => void) {
       const mine = ++version;
       const save = ++saveVersion;
       try {
         const value = await update();
         if (save !== saveVersion) return;
         if (mine === version) publish({ value, error: null, saveError: null });
-        else publish({ saveError: null });
+        else {
+          publish({ saveError: null });
+          if (refreshIfSuperseded) {
+            // Another realtime read can supersede this refresh too. Wait for
+            // the next published result or error, not a discarded response.
+            const published = new Promise<void>(resolve => {
+              function done() {
+                listeners.delete(done);
+                resolve();
+              }
+              listeners.add(done);
+            });
+            refreshIfSuperseded();
+            await published;
+          }
+        }
       } catch (cause) {
         if (save === saveVersion) publish({ saveError: message(cause) });
       }

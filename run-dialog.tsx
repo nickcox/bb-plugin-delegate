@@ -24,7 +24,8 @@ import {
 } from "@/components/ui/dialog";
 import { Icon } from "@/components/ui/icon";
 import { cn } from "@/lib/utils";
-import { type Target, useDelegateSettings } from "./use-delegate-settings.ts";
+import { SettingsDialog } from "./settings-surfaces.tsx";
+import { type Target, type Update, useDelegateSettings } from "./use-delegate-settings.ts";
 import {
   ICON,
   LoadStatus,
@@ -194,10 +195,6 @@ function RunDialog({ target, composer }: { target: RunDialogTarget; composer: Pl
             event.preventDefault();
           }
         }}>
-        <DialogHeader>
-          <DialogTitle>Delegate</DialogTitle>
-          <DialogDescription>Changes here apply to this run only.</DialogDescription>
-        </DialogHeader>
         <DelegateForm key={JSON.stringify(targetForComposer(composer))} dialog={target} composer={composer} onClose={close} />
       </DialogContent>
     </Dialog>
@@ -218,7 +215,15 @@ function DelegateForm({ dialog, composer, onClose }: {
   onClose: () => void;
 }) {
   const target = targetForComposer(composer);
-  const { settings, error, refetch, isCurrent } = useDelegateSettings(target);
+  const { settings, error, saveError, refetch, update, reloadSaved, isCurrent } =
+    useDelegateSettings(target, { waitForRefresh: true });
+  const [editor, setEditor] = useState<{
+    id: number;
+    open: boolean;
+    level: "thread" | "project";
+    trigger: HTMLButtonElement;
+  } | null>(null);
+  const [pending, setPending] = useState(0);
   const [editing, setEditing] = useState<ProfileRole[]>([]);
   const onEditing = useCallback((role: ProfileRole, active: boolean) => {
     setEditing((roles) => active ? [...roles, role] : roles.filter((item) => item !== role));
@@ -248,9 +253,35 @@ function DelegateForm({ dialog, composer, onClose }: {
   // itself and checks for subsequent edits while waiting for the editor.
   useLayoutEffect(() => () => checking.current?.abort(),
     [workspace, source, fileInput, task.value, task.selection, instructions, kind, run, settings, error, editing, composer.draft]);
+  const link = (level: "thread" | "project") => (
+    <button type="button" aria-haspopup="dialog" aria-label={`Edit defaults for this ${level}`}
+      disabled={sending || editing.length > 0}
+      className="cursor-pointer underline underline-offset-2 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+      onClick={event => setEditor({ id: (editor?.id ?? 0) + 1, open: true, level, trigger: event.currentTarget })}>
+      {level}
+    </button>
+  );
+  const header = (
+    <DialogHeader>
+      <DialogTitle>Delegate</DialogTitle>
+      <DialogDescription>
+        Changes apply to this run only.
+        {settings && <> Edit {!isNewThread && <>{link("thread")} or </>}{link("project")} defaults.</>}
+      </DialogDescription>
+    </DialogHeader>
+  );
   if (settings === null || target === null) {
-    return <LoadStatus error={error} retry={refetch} />;
+    return <>{header}<LoadStatus error={error} retry={refetch} /></>;
   }
+  const save: Update = async (level, change) => {
+    if (openRunDialogTarget !== dialog || fileScope(composer) !== scope) return;
+    setPending(count => count + 1);
+    try {
+      await update(level, change);
+    } finally {
+      setPending(count => count - 1);
+    }
+  };
   const sourceProblem = source === "task"
     ? trackerProblem(run.tracker ?? settings.values.tracker, settings.values.trackerGuide)
     : source === "file" && "unavailable" in workspace ? workspace.hint : null;
@@ -267,7 +298,7 @@ function DelegateForm({ dialog, composer, onClose }: {
       : settings.profiles[role].issue;
 
   const send = async () => {
-    if (composer.isRunning || sending || problem || !isCurrent() || openRunDialogTarget !== dialog) return;
+    if (editor?.open || pending || composer.isRunning || sending || problem || !isCurrent() || openRunDialogTarget !== dialog) return;
     const controller = new AbortController();
     dialog.pending = controller;
     setSending(true);
@@ -301,7 +332,13 @@ function DelegateForm({ dialog, composer, onClose }: {
     }
   };
 
-  return (
+  return <>
+    {header}
+    {/* Let the drawer restore focus on close. Remount on each open to reset the selected tab. */}
+    {editor && <SettingsDialog key={editor.id} open={editor.open} initialLevel={editor.level} projectOnly={isNewThread}
+      returnFocus={editor.trigger} saving={pending > 0}
+      onOpenChange={open => setEditor({ ...editor, open })}
+      settings={settings} error={error} update={save} />}
     <div className="@container w-full">
       <div className="divide-y divide-border">
         <Field label="Kind">
@@ -366,8 +403,10 @@ function DelegateForm({ dialog, composer, onClose }: {
           }}
         />
       </div>
-      {error !== null && (
-        <LoadStatus error={`Could not refresh settings. Retry before sending. ${error}`} retry={refetch} />
+      {!editor?.open && pending > 0 && <p role="status" className="text-sm text-muted-foreground">Saving settings…</p>}
+      {!editor?.open && !pending && error !== null && (
+        <LoadStatus error={saveError ? `Could not save settings. Retry to reload saved values. ${error}`
+          : `Could not refresh settings. Retry before sending. ${error}`} retry={reloadSaved} />
       )}
       {sendError === null ? null : (
         <p role="alert" className="mt-2 text-sm text-destructive [overflow-wrap:anywhere]">
@@ -391,7 +430,7 @@ function DelegateForm({ dialog, composer, onClose }: {
         </Button>
         <Button
           size="sm"
-          disabled={sending || editing.length > 0 || error !== null || problem !== null || composer.isRunning}
+          disabled={editor?.open || pending > 0 || sending || editing.length > 0 || error !== null || problem !== null || composer.isRunning}
           onClick={() => void send()}
         >
           <Icon name={ICON} className="size-4" />
@@ -399,5 +438,5 @@ function DelegateForm({ dialog, composer, onClose }: {
         </Button>
       </div>
     </div>
-  );
+  </>;
 }

@@ -328,6 +328,29 @@ test("an initial read error is distinct from an empty result and can be retried"
   assert.deepEqual(list.getSnapshot(), { value: [], error: null, saveError: null });
 });
 
+test("a save waits for the latest read without retrying a superseded refresh", async () => {
+  const settings = latestResult<string>();
+  const update = deferred(), refresh = deferred(), latest = deferred();
+  let refreshes = 0;
+  let finished = false;
+  const saving = settings.save(() => update.promise, () => {
+    refreshes++;
+    void settings.request(() => refresh.promise);
+  }).then(() => { finished = true; });
+  await settings.request(async () => "before save");
+  update.resolve("saved");
+  await update.promise;
+  assert.equal(refreshes, 1);
+  const reading = settings.request(() => latest.promise);
+  refresh.resolve("obsolete");
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(finished, false);
+  assert.equal(refreshes, 1);
+  latest.reject(new Error("offline"));
+  await Promise.all([reading, saving]);
+  assert.equal(settings.getSnapshot().error, "offline");
+});
+
 test("realtime reads before and after a rejected save cannot hide its error", async () => {
   const settings = latestResult<string>();
   const update = deferred();

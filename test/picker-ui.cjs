@@ -31,10 +31,14 @@ async function loadDialog() {
 test("Markdown and task pickers in the run dialog", async t => {
   const { JSDOM } = require("jsdom");
   const { window } = new JSDOM('<div id="app"></div>', { url: "https://example.local", pretendToBeVisual: true });
-  for (const key of ["window", "document", "HTMLElement", "Element", "HTMLInputElement", "MutationObserver",
+  for (const key of ["window", "document", "HTMLElement", "Element", "HTMLInputElement", "HTMLTextAreaElement", "MutationObserver",
     "getComputedStyle", "NodeFilter", "Node", "Event", "CustomEvent", "KeyboardEvent", "MouseEvent",
     "DocumentFragment", "requestAnimationFrame", "cancelAnimationFrame", "ShadowRoot"]) global[key] = window[key];
-  window.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
+  let compact = false;
+  window.matchMedia = query => ({
+    get matches() { return compact && query === '(max-width: 767px)'; },
+    addEventListener() {}, removeEventListener() {},
+  });
   window.HTMLElement.prototype.scrollIntoView = () => {};
   global.ResizeObserver = class { observe() {} disconnect() {} };
   const { screen, waitFor } = require("@testing-library/dom");
@@ -208,6 +212,125 @@ test("Markdown and task pickers in the run dialog", async t => {
   });
   render();
   await waitFor(() => assert.equal(plus.disabled(global.composer), false));
+  await t.test('run defaults preserve the file, instructions, draft and one-off choices', async () => {
+    const { within } = require('@testing-library/dom');
+    const original = global.rpc.call;
+    const draft = global.composer.draft;
+    const project = {}, thread = { review: 'supervisor' };
+    const delayed = Promise.withResolvers();
+    const writes = [];
+    const reads = [];
+    global.rpc.call = async (method, args) => {
+      if (method === 'settings_get' && reads.length) await reads.shift().promise;
+      if (method === 'settings_update') {
+        writes.push(args);
+        if (writes.length === 1) await delayed.promise;
+        if (writes.length === 4) throw Error('save offline');
+        Object.assign(args.level === 'thread' ? thread : project, args.set);
+      }
+      const own = args.threadId ? thread : {};
+      return { ...await original(), threadId: args.threadId ?? null, projectId: 'p',
+        levels: { global: DEFAULT_SETTINGS, project, thread: own },
+        profileIssues: { thread: {}, project: {} }, values: { ...DEFAULT_SETTINGS, ...project, ...own } };
+    };
+    const edit = async name => {
+      const trigger = await screen.findByRole('button', { name: `Edit defaults for this ${name}` });
+      await user.click(trigger);
+      const dialog = within(await screen.findByRole('dialog', { name: 'Delegate settings' }));
+      assert.equal(dialog.getByRole('tab', { selected: true }).textContent, `This ${name}`);
+      return dialog;
+    };
+    openRunDialog(global.composer);
+    await user.selectOptions(await screen.findByLabelText('Task'), 'file');
+    await user.type(screen.getByLabelText('File path'), 'notes.md');
+    await user.type(screen.getByLabelText('Extra instructions'), 'check tests');
+    await user.selectOptions(screen.getByLabelText('Divide into tasks'), 'off');
+    const checkDescription = (text, labels) => {
+      const links = screen.getAllByRole('button', { name: /^Edit defaults for this/ });
+      assert.equal(links[0].parentElement.textContent, text);
+      assert.deepEqual(links.map(link => link.textContent), labels);
+    };
+    checkDescription('Changes apply to this run only. Edit thread or project defaults.', ['thread', 'project']);
+    let dialog = await edit('project');
+    await user.selectOptions(dialog.getByLabelText('Independent review'), 'independent');
+    await user.keyboard('{Escape}');
+    await waitFor(() => assert.equal(document.activeElement.textContent, 'project'));
+    const submit = () => screen.getByRole('button', { name: 'Delegate' });
+    assert.ok(submit().disabled);
+    global.refreshSettings();
+    const refresh = Promise.withResolvers(), latest = Promise.withResolvers();
+    reads.push(refresh, latest);
+    delayed.resolve();
+    await waitFor(() => assert.equal(reads.length, 1));
+    global.refreshSettings();
+    refresh.resolve();
+    await user.click(submit());
+    assert.ok(submit().disabled);
+    assert.deepEqual(sent, []);
+    latest.resolve();
+    await waitFor(() => assert.ok(!screen.queryByText('Saving settings…')));
+    assert.equal(screen.getByLabelText('Independent review').value, 'supervisor');
+    dialog = await edit('thread');
+    await user.selectOptions(dialog.getByLabelText('Independent review'), 'auto');
+    await user.click(dialog.getByRole('button', { name: 'Close' }));
+    assert.equal(screen.getByLabelText('Independent review').value, 'auto');
+    assert.equal(screen.getByLabelText('Divide into tasks').value, 'off');
+    assert.equal(screen.getByLabelText('Task').value, 'file');
+    assert.equal(screen.getByLabelText('File path').value, 'notes.md');
+    assert.equal(screen.getByLabelText('Extra instructions').value, 'check tests');
+    await user.click(screen.getByText('Cancel'));
+    global.composer.scope = { kind: 'new-thread', projectId: 'p' };
+    render();
+    openRunDialog(global.composer);
+    dialog = await edit('project');
+    assert.equal(dialog.getAllByRole('tab').length, 1);
+    await user.selectOptions(dialog.getByLabelText('Independent review'), 'supervisor');
+    await user.keyboard('{Escape}');
+    checkDescription('Changes apply to this run only. Edit project defaults.', ['project']);
+    assert.equal(screen.getByLabelText('Independent review').value, 'supervisor');
+    assert.deepEqual(writes.map(({ level, threadId, projectId }) => [level, threadId, projectId]),
+      [['project', 't', 'p'], ['thread', 't', 'p'], ['project', undefined, 'p']]);
+    dialog = await edit('project');
+    await user.selectOptions(dialog.getByLabelText('Independent review'), 'auto');
+    await dialog.findByText('save offline');
+    await user.keyboard('{Escape}');
+    assert.ok(submit().disabled);
+    await user.click(screen.getByText('Retry'));
+    await waitFor(() => assert.ok(!submit().disabled));
+    await edit('project');
+    global.composer.scope = { kind: 'new-thread', projectId: 'another' };
+    render();
+    await screen.findByLabelText('Task');
+    assert.ok(!screen.queryByRole('dialog', { name: 'Delegate settings' }));
+    assert.equal(global.composer.draft, draft);
+    assert.deepEqual(sent, []);
+    await user.click(screen.getByText('Cancel'));
+    global.composer.scope = { kind: 'thread', threadId: 't' };
+    compact = true;
+    global.composer.selection = undefined;
+    render();
+    openRunDialog(global.composer);
+    await screen.findByLabelText('Task');
+    assert.ok(screen.getByRole('dialog').hasAttribute('data-persistent-drawer-content'));
+    await user.click(screen.getAllByLabelText("Supervisor's model; choose a model")[0]);
+    const links = screen.getAllByRole('button', { name: /^Edit defaults for this/ });
+    assert.equal(links.length, 2);
+    assert.ok(links.every(button => button.disabled));
+    await user.click(screen.getAllByText('Cancel')[0]);
+    assert.ok(links.every(button => !button.disabled));
+    for (const [index, name] of ['thread', 'thread', 'project'].entries()) {
+      dialog = await edit(name);
+      if (index === 0) await user.click(dialog.getByRole('tab', { name: 'This project' }));
+      await user.keyboard('{Escape}');
+      await waitFor(() => assert.equal(document.activeElement.getAttribute('aria-label'), `Edit defaults for this ${name}`));
+    }
+    await user.keyboard('{Escape}');
+    await waitFor(() => assert.ok(!screen.queryByRole('dialog')));
+    compact = false;
+    global.composer.selection = null;
+    global.rpc.call = original;
+    render();
+  });
   openRunDialog(global.composer);
   const task = await screen.findByLabelText("Task");
   await user.selectOptions(task, "file");
@@ -289,6 +412,8 @@ test("Markdown and task pickers in the run dialog", async t => {
     if (method === "settings_get") return {
       environmentId: args.threadId ? "e" : null, threadId: args.threadId ?? null, projectId: args.projectId ?? "p",
       values: { ...DEFAULT_SETTINGS, tracker: savedTracker, trackerGuide },
+      levels: { global: DEFAULT_SETTINGS, project: {}, thread: {} },
+      profileIssues: { thread: {}, project: {} },
       profiles: { implement: { issue: null }, investigate: { issue: null }, review: { issue: null } },
     };
     assert.fail(method);
@@ -334,6 +459,10 @@ test("Markdown and task pickers in the run dialog", async t => {
   await user.keyboard("{ArrowUp}{Enter}");
   assert.equal(field().value, "DOC-12");
   assert.equal(document.activeElement, field());
+  await user.click(screen.getByRole('button', { name: 'Edit defaults for this thread' }));
+  await screen.findByRole('dialog', { name: 'Delegate settings' });
+  await user.keyboard('{Escape}');
+  assert.equal(field().value, 'DOC-12');
   await user.selectOptions(screen.getByLabelText("Task"), "file");
   await user.selectOptions(screen.getByLabelText("Task"), "task");
   await user.click(field());
