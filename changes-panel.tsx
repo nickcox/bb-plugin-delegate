@@ -49,9 +49,9 @@ function ReviewRow({ supervisor, params }: { supervisor: string; params: ReturnT
       <button type="button" className={`${control} text-left underline underline-offset-2`}
         style={{ minWidth: 0, overflowWrap: "anywhere", whiteSpace: "normal" }}
         onClick={() => navigate.toThread(childId)}>{label || childId}</button>}
-    <span className="font-mono" title={params.head}>{params.head.slice(0, 10)}</span>
-    <button type="button" className={`${control} inline-flex items-center gap-1.5 border px-2 py-1 font-medium`}
-      style={{ backgroundColor: "color-mix(in srgb, #528aff 19%, transparent)", borderColor: "color-mix(in srgb, #528aff 60%, currentColor)" }} onClick={open}>
+    <span className="font-mono text-muted-foreground" style={{ fontSize: "0.85em" }} title={params.head}>{params.head.slice(0, 10)}</span>
+    <button type="button" className={`${control} inline-flex items-center gap-1.5 border px-2 py-0.5 font-normal`}
+      style={{ fontSize: "0.85em", backgroundColor: "color-mix(in srgb, #528aff 19%, transparent)", borderColor: "color-mix(in srgb, #528aff 45%, transparent)" }} onClick={open}>
       <svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6">
         <path d="M4 5h8M8 1v8M4 14h8" strokeLinecap="round" />
       </svg>
