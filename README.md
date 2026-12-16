@@ -18,7 +18,7 @@ flowchart TD
 
 You’ll need bb 0.50 or later with the `bb` CLI, Git and access to GitHub and the npm registry. bb supplies npm for Git installs. Separate Node.js and npm installations are only for [development](CONTRIBUTING.md).
 
-Use this install command once the `v0.4.0` tag is published on GitHub. **Installs and updates run third-party code with full trust.** Check the repository, tag and commit before confirming.
+**Installs and updates run third-party code with full trust.** Check the repository, tag and commit before confirming.
 
 ```sh
 bb plugin install 'git:https://github.com/nickcox/bb-plugin-delegate.git@^0.4.0'
@@ -26,9 +26,9 @@ bb plugin source delegate
 bb plugin list
 ```
 
-`^0.4.0` tracks compatible `0.4.x` releases. To pin exactly `v0.4.0`, replace `@^0.4.0` with `@v0.4.0`. A bare URL tracks the default branch. Verify the source and commit with `source` and the running version with `list`.
+`^0.4.0` tracks compatible `0.4.x` releases. To pin exactly `v0.4.1`, replace `@^0.4.0` with `@v0.4.1`. A bare URL tracks the default branch. Verify the source and commit with `source` and the running version with `list`.
 
-If you installed Delegate with `^0.3.0`, that range excludes `0.4.0`. Once the tag is published, use this command instead of reinstalling to switch to `0.4.x` and install the latest compatible release:
+If you installed Delegate with `^0.3.0`, that range excludes `0.4.x`. Use this command instead of reinstalling to switch to `0.4.x` and install the latest compatible release:
 
 ```sh
 bb plugin update delegate --range '^0.4.0'
