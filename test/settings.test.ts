@@ -234,7 +234,7 @@ test("off adds no delegation instructions", () => {
 
 test("prefer and strict suggest a useful next action without starting it", () => {
   const instruction =
-    "When a discussion, investigation or task reaches a natural conclusion, suggest one concrete next action if there’s a useful one. When there are several meaningful alternatives and the choice belongs to the user, prefer `AskUserQuestion` if available. Don’t invent follow-up work or start it without the user’s agreement.";
+    "After completing a task or reaching a natural conclusion in a discussion, explicitly consider what the user should do next, including outstanding work from earlier in the conversation. End your response with a concrete recommendation whenever a useful next step exists. When there are several meaningful alternatives and the choice belongs to the user, prefer `AskUserQuestion` if available. Don’t invent follow-up work or start it without the user’s agreement.";
   for (const mode of ["prefer", "strict"] as const) {
     assert.ok(delegationInstructions(mode)?.includes(instruction), mode);
   }
