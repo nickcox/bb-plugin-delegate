@@ -1,7 +1,14 @@
 import type { PluginComposerApi, useSdk } from "@get-bb/plugin-sdk/app";
 
 type Composer = Pick<PluginComposerApi, "scope" | "selection">;
-type Sdk = ReturnType<typeof useSdk>;
+type FrontendSdk = ReturnType<typeof useSdk>;
+type Sdk = {
+  threads: Pick<FrontendSdk["threads"], "get">;
+  environments: Pick<FrontendSdk["environments"], "get" | "paths">;
+  projects: Pick<FrontendSdk["projects"], "get" | "paths">;
+  system: Pick<FrontendSdk["system"], "config">;
+  files: Pick<FrontendSdk["files"], "read">;
+};
 export const SEARCH_LIMIT = 256;
 export type Workspace =
   | { environmentId: string; threadId: string; hint?: never }

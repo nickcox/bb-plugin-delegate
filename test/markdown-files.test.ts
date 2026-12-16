@@ -4,7 +4,10 @@ import { createFakeSdk, makeThreadResponse } from "@get-bb/plugin-sdk/testing";
 import { fileWorkspace, markdownFiles, markdownPath, normalisePath, validateMarkdownFile } from "../markdown-files.ts";
 
 const signal = new AbortController().signal;
-const thread = { scope: { kind: "thread", threadId: "t" }, selection: null } as const;
+const thread = {
+  scope: { kind: "thread", threadId: "t", projectId: "p", environmentId: "remote" },
+  selection: null,
+} as const;
 const scope = { kind: "new-thread", projectId: "p" } as const;
 const workspace = fileWorkspace(thread, "remote");
 const project = fileWorkspace({ scope, selection: null }, null);
