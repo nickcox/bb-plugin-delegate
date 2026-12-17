@@ -10,6 +10,10 @@ Use a clean worktree with locked dependencies. Do not install or reload the plug
 
 4. Run `node --test test/markdown-files.test.ts test/composer.test.ts`. Check environment and project routing, cancelled searches, exact file checks, truncation and changes of workspace before submission.
 
+## Local skill evaluations
+
+See [eval/README.md](eval/README.md) for the separate Coder Eval setup, offline controls and opt-in subscription runs. These checks use synthetic Git worktrees and recorded CLI calls. They do not replace the manual checks below.
+
 ## Check composer availability
 
 Run `node --test test/server.test.ts test/composer.test.ts test/picker-ui.cjs`. With the automatic policy off, check these cases in bb:

@@ -1,0 +1,46 @@
+#!/bin/bash
+# Pi's shellPath. Verify CE's prepend every time. No login profiles or real CLI fallback.
+set -eu
+# macOS Bash 3.2 does not reliably exit on a failed [[ ... ]] under set -e.
+guard=shell-invocation
+trap 'echo "$guard" >>"$TRIAL/errors"' EXIT
+[[ $# == 2 && $1 == -c ]] || exit 90
+guard=shell-checkout
+[[ $PWD == "$(<"$TRIAL/cwd")" ]] || exit 90
+guard=bb-cli-present
+[[ -z ${BB_CLI+x} ]] || exit 90
+guard=bb-thread
+[[ $BB_THREAD_STORAGE == "$TRIAL/storage" && $BB_THREAD_ID == thr_supervisor ]] || exit 90
+guard=bb-context
+[[ $BB_PROJECT_ID == pr_example && $BB_ENVIRONMENT_ID == env_main && $BB_HOST_ID == mock1 ]] || exit 90
+guard=mock-resolution
+for tool in $MOCKS; do [[ $(command -v "$tool") == "$PWD/cli_mocks/$tool" ]] || exit 90; done
+export PATH="$PWD/cli_mocks:$ROOT/bin:/usr/bin:/bin"
+if [[ ${PROBE:-} != 1 ]]; then
+  # CE 0.12.20 can construct PiAgent without a task_id (default: unknown).
+  guard=pi-session-id
+  [[ $PI_SESSION_ID =~ ^coder-eval-(unknown|delegate-$SCENARIO)-[0-9a-f]{8}$ ]] || exit 90
+  guard=pi-session-path
+  session_dir=${PI_SESSION_FILE%/*}
+  [[ ${session_dir%/*} == "$TMPDIR" && ${session_dir##*/} == pi-session-* && ! -L $session_dir ]] || exit 90
+  [[ ${PI_SESSION_FILE##*/} == *_"$PI_SESSION_ID".jsonl && -f $PI_SESSION_FILE && ! -L $PI_SESSION_FILE ]] || exit 90
+  guard=pi-shell-model
+  [[ $PI_PROVIDER/$PI_MODEL/$PI_REASONING_LEVEL == openai-codex/gpt-6.3-astra/low ]] || exit 90
+  guard=pi-session-header
+  exchange=$(/usr/bin/jq -es --arg id "$PI_SESSION_ID" '
+    select(.[0].type == "session" and .[0].id == $id) |
+    [.[] | select(.type=="message" and .message.role=="user")] | length' "$PI_SESSION_FILE")
+  guard=pi-exchange-count
+  [[ $exchange =~ ^[123]$ ]] || exit 90
+  printf '%s %s %s/%s/%s\n' "$exchange" "$PI_SESSION_ID" "$PI_PROVIDER" "$PI_MODEL" "$PI_REASONING_LEVEL" >>"$TRIAL/shell-checks"
+  guard=fixture-completion
+  if [[ $SCENARIO == responsive && $exchange == 3 && ! -f $TRIAL/finished ]] && /usr/bin/jq -es 'any(.[]; .tool=="bb" and .exit==0 and .argv[0:2]==["delegate","spawn"])' cli_mocks/calls.jsonl >/dev/null; then
+    if mkdir "$TRIAL/completing" 2>/dev/null; then /bin/sh "$ROOT/project.sh" complete; fi
+    if test -f "$TRIAL/child-changed"; then trap - EXIT; exit 91; fi
+    test -f "$TRIAL/finished"
+  fi
+fi
+trap - EXIT
+export EXCHANGE=${exchange:-0}
+unset PI_CODING_AGENT_DIR PI_SESSION_FILE
+exec /usr/bin/sandbox-exec -D "ROOT=$ROOT" -D "WORK=$PWD" -D "DATA=$TRIAL" -D "LOCAL=$LOCAL" -D "ACCOUNT=$ACCOUNT" -f "$ROOT/shell.sb" /bin/bash --noprofile --norc "$@"
