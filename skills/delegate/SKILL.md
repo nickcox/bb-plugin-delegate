@@ -15,44 +15,15 @@ Run `bb delegate settings --json` from this thread before planning and again bef
 
 Use `bb delegate spawn` for every child, including independent review. It reads current settings and supervisor defaults and verifies the exact model and reasoning on the target machine. Never construct a raw spawn, merge profiles yourself or copy profile arguments from saved settings, earlier commands or summaries, even after compaction.
 
-By default pass no overrides. Only an explicit user request in conversation or a profile selection in the run picker authorises `--override` for that role and run. For a conversation, pass only the requested keys. For a picker selection, forward all three supplied keys, including values that match saved settings. Give a nonblank `--override-reason` explaining the source. Record the request in `task.md`. After compaction, check that record and keep applying the requested overrides to later children of that role within the same run, never to later runs. For example, for “delegate an investigation for me using Opus 5.5”, use these overrides only for that investigation:
+By default pass no overrides. Only an explicit user request in conversation or a profile selection in the run picker authorises `--override` for that role and run. For a conversation, pass only the requested keys. For a picker selection, forward all three supplied keys, including values that match saved settings. For a spawn with overrides, pass `--override key=value` once per authorised key and one `--override-reason '...'` explaining the source. The reason must not be blank. Record the request in `task.md`. After compaction, check that record and keep applying the requested overrides to later children of that role within the same run, never to later runs.
 
-```sh
-bb delegate spawn --json --role investigate \
-  --machine <machine-id> --base-branch <base-ref> \
-  --title "Investigate: <short task title>" \
-  --prompt "$(cat "$BB_THREAD_STORAGE/delegate/<task>/brief.md")" \
-  --override investigateProvider=claude-code --override investigateModel=claude-opus-5-5 \
-  --override-reason 'User requested Opus 5.5 for this investigation'
-```
+Implement uses `provider`, `model`, `reasoning`. For Document, Investigate and Review use `document`, `investigate` or `review` plus `Provider`, `Model`, `Reasoning` (e.g. `documentModel`).
 
 `same` clears one key; clearing all three restores supervisor inheritance. Forward the picker's explicit `reasoning=same` (or `documentReasoning=same`, `investigateReasoning=same` or `reviewReasoning=same`) for a model without selectable levels. If the request is ambiguous, the project or machine is unclear or validation fails (including when the selected model does not support the retained reasoning level), explain why and ask what to use. Never guess, substitute a model or level, or bypass the plugin.
 
-| Setting | Meaning |
-| --- | --- |
-| `provider`, `model`, `reasoning` | Implementer profile (empty: this thread's own) |
-| `passes` | Most fix passes (or follow-up rounds for an investigation) per task before you stop and ask the user |
-| `land` | What to do with accepted implementation work: `none` (leave the branch), `ff` (fast-forward the base branch), or `pr` (push and open a pull request) |
-| `split` | `auto` lets you divide the work into several tasks; `off` keeps it as one task |
-| `parallel` | Most child threads (implementers, investigators and reviewers together) running at once |
-| `tracker` | `auto` (default), `none`, `bb-tasks`, `taskmd` or `custom` |
-| `trackerUpdates` | `auto` (default: write to bb Tasks, read only for trackers that store tasks in files), `on` (allow writes) or `off` (read only) |
-| `trackerGuide` | Path to the adapter for `tracker=custom`; empty by default |
-| `documentProvider`, `documentModel`, `documentReasoning` | Document profile (empty: this thread's own) |
-| `investigateProvider`, `investigateModel`, `investigateReasoning` | Investigator profile (empty: this thread's own) |
-| `review` | Independent review of implementation work: `auto` (when you judge the change risky), `supervisor` (never; you review alone), `independent` (every implementation task) |
-| `reviewProvider`, `reviewModel`, `reviewReasoning` | Independent reviewer profile (empty: this thread's own) |
-| `delegation` | The delegation policy for this thread (`off`, `prefer`, `strict`); it shapes when you delegate, not how |
+Change saved settings only when asked, never for a one-run request. Read [saved settings](references/settings.md) before changing them or see the [one-run example](references/settings.md#one-run-example) if you need override syntax.
 
-Three settings exist only in the request:
-
-| Setting | Default | Meaning |
-| --- | --- | --- |
-| `kind` | you choose | `implement`, `document` or `investigate`; see Kinds |
-| `task` | none | `conversation`, a file path, a tracker ID, `next` or `next:<goal-id>`. Put values with spaces in double quotes; see Task source |
-| `base` | the current branch in the target checkout | Branch each worktree starts from |
-
-If the user asks you to change a saved setting ("use Claude for this project from now on"), use `bb delegate set <key> <value> --level thread|project|global`, or `bb delegate unset <key> --level ...` to go back to the level below or to the plugin default at the global level. Set all three profile values to `same` to use the supervisor thread's own. The CLI checks provider IDs and warns if a profile is incomplete or the model does not match the provider. The user can also edit all three values together in the Delegate settings form. Change saved settings only when asked; a value given for one run belongs in that run only.
+Request only: `kind` (choose `implement`, `document` or `investigate` if omitted), `task` (see Task source; double-quote values with spaces) and `base` (worktree starting branch, defaulting to the current branch in the target checkout).
 
 Invoking this skill authorises spawning child threads and worktrees, sending them messages, and committing on their worktree branches. It does not authorise landing work: do that only when `land` is `ff` or `pr`.
 
@@ -71,6 +42,8 @@ When a change depends on facts nobody has established yet (the cause of a bug, w
 Document is an implementation. Throughout this skill and the tracker adapters, every instruction for implementations and implementers applies to Document, including worktree checks, commits, reviews, fixes, landing, recovery and reporting. Record `document` as the kind and child role. Use only its own profile overrides, never the Implement profile.
 
 ## Task source
+
+Before any tracker action, including selection, lookup, listing or preset creation, read [tracker procedures](references/trackers.md) for adapter selection, claiming, splitting and dispatch. Treat a dispatched key as an explicit task ID, not `next`.
 
 Take the task from the first of these that applies:
 
@@ -95,45 +68,11 @@ In each `task.md`, keep the task, source or tracker ID, acceptance criteria and 
 
 After interruption, reconcile these records with thread history as in [catch-up](../catch-up/SKILL.md#check-what-happened), Git and any tracker or PR before resuming. Do not repeat a spawn, message, write or landing with an uncertain outcome. Respect a user stop.
 
-### Choose a tracker
+### Tracker writes
 
-For a tracker task with `tracker=auto` or `tracker=taskmd`, follow [taskmd checkout selection](trackers/taskmd.md#choose-the-tracker-checkout). Check the supervisor’s workspace first. Only if `.taskmd.yaml` is absent in a bb Git worktree, check the project checkout on the same machine. Auto uses taskmd for a regular config and [bb Tasks](trackers/bb-tasks.md) only when no eligible checkout has a config. Stop and report failed checks. Explicit `bb-tasks` skips those checks and uses the bb Tasks adapter directly. With `tracker=none`, ask for another source rather than looking up a tracker task. If the selected CLI is missing or cannot resolve the requested task or project, report the problem rather than trying a different tracker.
+Only the supervisor may write. Forbid tracker writes in every tracked child brief. `trackerUpdates=off` forbids all writes, `on` allows them and `auto` (default) allows bb Tasks writes but not file-based tracker writes. For other custom trackers, follow their documented default or stay read only. Writes include status, reports, sub-tasks and thread attachments. Never commit or push tracker files unless asked, even in the implementation repository.
 
-For `tracker=custom`, read `trackerGuide` as an absolute path, expand `~/` from the supervisor's home directory, or resolve it relative to the repository root. Ask for a usable guide if the path is empty or the file cannot be read. Only use the guide when `tracker=custom`.
-
-If your instructions name a different command for this tracker that accepts the same commands (for example a wrapper), use it in place of the tracker's CLI.
-
-### Adapter contract
-
-Each adapter uses these headings:
-
-- **Read one task** – how to find the task by ID and read its details.
-- **List ready tasks** – how to find ready tasks in the project and under a goal.
-- **Set status** – how to record started, in review, done, and blocked or stopped.
-- **Add the report** – where to record the outcome or why work stopped.
-- **Create a sub-task** – how to record part of a task when the supervisor splits work.
-- **Attach a thread** – optional; how to link child threads to the task.
-
-Only the supervisor writes to the tracker, never child threads. Include that constraint in every brief for tracked work. Only write when `trackerUpdates` allows it: `off` forbids all writes, `on` allows them, and `auto` allows writes to bb Tasks but not to file-based trackers. For another custom tracker, use its documented default or stay read only if it gives none. Writes include status changes, reports, sub-tasks and thread attachments. Never commit or push tracker files unless the user asks, including when tracker files are in the implementation repository.
-
-Only one supervisor should pick tasks from a store at a time. Listing and updating are not an atomic claim. When writes are allowed, recheck a ready task's status and mark it started before spawning its first child to reduce duplicate pick-up. If the start update fails, do not assume the task was claimed; report the failure before starting that task.
-
-When splitting a tracked task, create a tracker sub-task for each part if writes and the adapter allow it; otherwise keep the split in the supervisor's task files. Track each part against its sub-task if there is one, and report the overall result on the parent. Mark the parent done only when the whole task qualifies as done.
-
-### bb Tasks dispatch preset
-
-Native dispatch attaches the supervisor and moves `todo` or `backlog` to `in_progress` before Delegate runs. For read-only tracker access, use `/delegate tracker=bb-tasks task=DOC-12 trackerUpdates=off` directly instead. The generated dispatch prompt requests updates; apply `trackerUpdates` to all subsequent writes.
-
-Create a preset only when the user asks. Use the provider, model, reasoning level and permission mode they choose; ask for any that are missing. Use the project default environment so the supervisor can create its own child worktrees:
-
-```sh
-bb tasks preset create --name "Delegate supervisor" \
-  --provider <provider> --model <model> --reasoning <level> \
-  --permission <mode> --environment project-default \
-  --instructions "Use the delegate skill as supervisor for the dispatched bb Tasks task. Use tracker=bb-tasks and task=<the dispatched task key>. Defer all further tracker writes to Delegate's trackerUpdates rules, including updates requested by dispatch."
-```
-
-The user can then choose that preset when dispatching a task, or run `bb tasks dispatch <key> --preset "Delegate supervisor"`. Treat the dispatched key as an explicit task ID, not a request for the next ready task.
+Native bb Tasks dispatch attaches the supervisor and moves `todo` or `backlog` to `in_progress` before Delegate runs. Apply `trackerUpdates` to all later writes despite dispatch requests. For read-only access use `/delegate tracker=bb-tasks task=DOC-12 trackerUpdates=off` directly instead.
 
 ## 1. Plan
 
@@ -143,7 +82,7 @@ For another project, add `--project <target-project-id>` to every `bb delegate s
 
 1. Read enough of the repository to understand the task: its AGENTS.md or CLAUDE.md, the code involved, and any specification or issue the user names.
 2. Decide the acceptance criteria – what must be true for you to accept the work – and the checks that prove them. For an implementation, find the repository's checks (for example `.docket/checks.json`, package scripts, CI configuration). For an investigation, list the questions the report must answer. Add them to `task.md`.
-3. If `split` is `auto` and the work has clearly separate parts, divide it into tasks, then decide which can run at the same time (see Parallel work).
+3. If `split` is `auto` and the work has clearly separate parts, divide it into tasks, then decide which can run at the same time (see Parallel work). With `split=off`, keep one task.
 4. Tell the user the plan in a few lines (where the task came from, a summary of it, the kind, the tasks, acceptance criteria and settings, and the path to `task.md`), then continue without waiting for a reply unless a stop condition applies. If you took the task from the conversation, the summary lets the user check what you took without restating it.
 
 ### Parallel work
