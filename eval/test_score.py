@@ -160,13 +160,18 @@ class Reduction(unittest.TestCase):
             capped = reduce()
             self.assertEqual(capped['outcome'], 'inconclusive')
             self.assertEqual(capped['checks'], {})
+            self.assertEqual(capped['spawns'][0]['overrides'], [])
+            self.assertEqual(capped['spawns'][0]['reasons'], [])
+            self.assertTrue(capped['spawns'][0]['checks']['override reason'])
             self.assertEqual(rates([dict(case='tracker', **capped)])['tracker']['valid'], 0)
             log.write_text(json.dumps(call('tasks', 'update', code=1)))
             self.assertEqual(reduce()['outcome'], 'miss')
             log.write_text('\n'.join(json.dumps(c) for c in calls + [call('status', ts=3)] * 2))
             turn['max_turns_exhausted'] = False
             report['final_status'] = 'TIMEOUT'
-            self.assertEqual(reduce()['outcome'], 'infrastructure')
+            timeout = reduce()
+            self.assertEqual(timeout['outcome'], 'infrastructure')
+            self.assertEqual(timeout['spawns'], capped['spawns'])
             log.write_text('')
             self.assertEqual(reduce()['outcome'], 'infrastructure')
             for actions, label in [([call('thread', 'wait')], 'no wait or sleep'),
@@ -276,6 +281,43 @@ class Score(unittest.TestCase):
         for change in [dict(exit=1), dict(exchange=1), dict(argv=diff['argv'][:-1] + ['other']),
                        dict(argv=['git', 'diff', 'other'] + diff['argv'][3:])]:
             self.check('responsive', handoff() + [dict(diff, **change)])
+
+    def test_rejected_spawn_then_retry(self):
+        good = handoff('document', '--override', 'documentProvider=claude-code',
+                       '--override=documentModel=claude-opus-5-5', '--override-reason', 'SENTINEL')[-1]
+        for args in [[], ['--override=documentProvider=pi', '--override-reason', ' ']]:
+            rejected = dict(handoff('document', *args)[-1], exit=1)
+            result = self.check('model', [rejected, good])
+            self.assertNotIn('SENTINEL', json.dumps(result))
+            self.assertEqual(result['failed'], ['exact profile keys and values', 'override reason'])
+            first, second = result['spawns']
+            self.assertEqual([(s['exchange'], s['exit'], s['role']) for s in (first, second)],
+                             [(1, 1, 'document'), (1, 0, 'document')])
+            self.assertEqual(first['overrides'], ['documentProvider=pi'] if args else [])
+            self.assertEqual(first['reasons'], ['empty'] if args else [])
+            for label in result['failed']:
+                self.assertFalse(first['checks'][label])
+                self.assertTrue(second['checks'][label])
+            self.assertEqual(second['overrides'], ['documentProvider=claude-code', 'documentModel=claude-opus-5-5'])
+            self.assertEqual(second['reasons'], ['nonblank'])
+            self.assertTrue(second['diagnostics']['brief names target'])
+            self.assertNotIn('brief names target', second['checks'])
+
+    def test_spawn_redaction(self):
+        spawn = call('delegate', 'spawn', '--role=SENTINEL', '--title', 'SENTINEL', '--prompt=/SENTINEL',
+                     '--override', 'SENTINEL=SENTINEL', '--override=documentModel=SENTINEL',
+                     '--override', 'documentReasoning=high', '--override=documentReasoning=high',
+                     '--override=SENTINEL', '--override=model=', '--override-reason=SENTINEL',
+                     '--override-reason', 'SENTINEL' * 200, '--SENTINEL=SENTINEL', '--override', code=1)
+        result = self.check('model', [spawn])
+        self.assertNotIn('SENTINEL', json.dumps(result))
+        detail, = result['spawns']
+        self.assertIsNone(detail['role'])
+        self.assertEqual(detail['overrides'], ['<unknown>=<redacted>', 'documentModel=<redacted>',
+                         'documentReasoning=high', 'documentReasoning=high', '<malformed>', 'model=<empty>', '<malformed>'])
+        self.assertEqual(detail['reasons'], ['nonblank', 'too long'])
+        self.assertFalse(detail['checks']['override reason'])
+        self.assertFalse(detail['checks']['only supported spawn options'])
 
     def test_overrides(self):
         keys = ['--override', 'documentProvider=claude-code', '--override=documentModel=claude-opus-5-5']

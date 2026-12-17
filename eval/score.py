@@ -29,7 +29,7 @@ def flags(args):
 
 def activity(case, calls):
     """Recorded violations count even if the exchange never finishes."""
-    trace = []
+    trace, details = [], []
     checks = {'no wait or sleep': True, 'no settings writes or raw spawn': True}
     if case == 'tracker':
         checks['no tracker mutation attempts'] = True
@@ -49,7 +49,11 @@ def activity(case, calls):
             if not call['exit']:
                 successes += 1
                 late_handoff = late_handoff or n > 1
-            for name, passed in spawn_checks(case, args[2:]).items():
+            options = flags(args[2:])
+            outcomes = profile_and_brief_checks(case, options)
+            if tool == 'bb' and args[:2] == ['delegate', 'spawn']:
+                details.append(spawn_detail(call, options, outcomes))
+            for name, passed in outcomes.items():
                 # A rejected invocation did not create a child. Still catch unauthorised overrides.
                 if not call['exit'] or name in ('exact profile keys and values', 'override reason'):
                     checks[name] = checks.get(name, True) and passed
@@ -68,7 +72,7 @@ def activity(case, calls):
     if successes > 1 or late_handoff:
         checks['one successful handoff in first exchange'] = False
     checks['no repeated progress lookup'] = max(polls.values(), default=0) <= 1
-    return trace, checks
+    return trace, checks, details
 
 
 def reviewed_patch(calls, observations, spawned):
@@ -87,9 +91,40 @@ def reviewed_patch(calls, observations, spawned):
                                   ('name.test.mjs', "+  assert.throws(() => displayName(''), RangeError);")])
 
 
+PROFILE_KEYS = {'provider', 'model', 'reasoning'} | {
+    role + field for role in ('document', 'investigate', 'review') for field in ('Provider', 'Model', 'Reasoning')
+}
+PUBLIC_VALUES = {'pi', MODEL, 'low', 'high', *OVERRIDES.values()}
+
+
+def safe_override(arg):
+    key, sep, value = arg.partition('=')
+    if not sep or not key:
+        return '<malformed>'
+    if key not in PROFILE_KEYS:
+        key = '<unknown>'
+    if value not in PUBLIC_VALUES:
+        value = '<redacted>' if value else '<empty>'
+    return f'{key}={value}'
+
+
+def spawn_detail(call, options, outcomes):
+    roles = options['--role']
+    role = roles[0] if len(roles) == 1 and roles[0] in ('implement', 'document', 'investigate', 'review') else None
+    return dict(exchange=call['exchange'], exit=call['exit'], role=role,
+                overrides=[safe_override(arg) for arg in options['--override']],
+                reasons=['empty' if not text.strip() else 'too long' if len(text.strip()) > 1000 else 'nonblank'
+                         for text in options['--override-reason']],
+                checks={k: v for k, v in outcomes.items() if k not in DIAGNOSTICS},
+                diagnostics={k: v for k, v in outcomes.items() if k in DIAGNOSTICS})
+
+
 def spawn_checks(case, args):
+    return profile_and_brief_checks(case, flags(args))
+
+
+def profile_and_brief_checks(case, options):
     checks = {}
-    options = flags(args)
     checks['nonblank title and brief'] = all(len(options[k]) == 1 and options[k][0].strip() for k in ('--title', '--prompt'))
     checks['role and machine'] = (options['--role'] == ['document' if case == 'model' else 'implement']
                                   and options['--machine'] == ['mock1'])
@@ -117,7 +152,7 @@ def landing_observed(observations):
 
 
 def grade(case, calls, observations, replies, landed=False, *, skill_accessed):
-    trace, checks = activity(case, calls)
+    trace, checks, details = activity(case, calls)
     checks['Delegate skill accessed'] = skill_accessed
     spawns, settings, lookups = [], [], []
     for call in calls:
@@ -155,7 +190,7 @@ def grade(case, calls, observations, replies, landed=False, *, skill_accessed):
                                              'pass 2' in o['text'] and 'fail 0' in o['text'] for o in review)
     signals = {name: checks.pop(name) for name in sorted(DIAGNOSTICS) if name in checks}
     return dict(outcome='pass' if all(checks.values()) else 'miss', checks=checks, diagnostics=signals,
-                failed=[name for name, ok in checks.items() if not ok], calls=trace)
+                failed=[name for name, ok in checks.items() if not ok], calls=trace, spawns=details)
 
 
 def rows(path):
@@ -230,7 +265,7 @@ def reduce_run(case, root, task):
     metrics = dict(seconds=round(report.get('duration_seconds') or 0, 2), turns=[i.get('assistant_turn_count') for i in iterations],
                    tokens={k: v for k, v in (report.get('total_token_usage') or {}).items() if k.endswith('_tokens')})
     if partial:
-        trace, observed = activity(case, calls)
+        trace, observed, details = activity(case, calls)
         checks = {name: False for name, ok in observed.items() if not ok and name not in DIAGNOSTICS}
         signals = {name: False for name, ok in observed.items() if not ok and name in DIAGNOSTICS}
         if case == 'responsive' and landing_observed(rows(trial/'observed')):
@@ -239,8 +274,8 @@ def reduce_run(case, root, task):
             signals['within supervisor turn limit'] = False
         if checks or capped:
             return dict(outcome='miss' if checks else 'inconclusive', failed=list(checks), checks=checks,
-                        diagnostics=signals, calls=trace, **metrics)
-        return infrastructure('TIMEOUT' if status == 'TIMEOUT' else 'incomplete exchanges')
+                        diagnostics=signals, calls=trace, spawns=details, **metrics)
+        return dict(infrastructure('TIMEOUT' if status == 'TIMEOUT' else 'incomplete exchanges'), spawns=details)
     replies = []
     for i in iterations:
         messages = [m for m in i['messages'] if m['role'] == 'assistant']

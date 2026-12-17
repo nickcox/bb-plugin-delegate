@@ -30,7 +30,7 @@ def stop_tree(proc):
     psutil.wait_procs(stopped[1:])
 
 
-def execute(cmd, cwd, timeout=240):
+def execute(cmd, cwd, timeout=240, cancelled=lambda: False):
     # Defer interrupts during launch and cleanup so a second signal cannot
     # unwind the scratch directory while descendants are still running.
     interrupted = False
@@ -41,10 +41,14 @@ def execute(cmd, cwd, timeout=240):
 
     previous = {s: signal.signal(s, interrupt) for s in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)}
     try:
+        if interrupted or cancelled():
+            raise KeyboardInterrupt
         proc = psutil.Popen(cmd, cwd=cwd, start_new_session=True, stdout=sp.DEVNULL, stderr=sp.DEVNULL)
         deadline = time.monotonic() + timeout
         try:
             while not interrupted and proc.poll() is None:
+                if cancelled():
+                    raise KeyboardInterrupt
                 if time.monotonic() >= deadline:
                     raise sp.TimeoutExpired(cmd, timeout)
                 time.sleep(.1)

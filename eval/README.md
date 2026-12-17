@@ -15,21 +15,25 @@ sh eval/run.sh check
 
 Setup fetches [UiPath Coder Eval 0.12.20](https://github.com/UiPath/coder_eval/tree/d8cc7844b3bafccf6166c2daf1be4313de76406e) and installs its frozen dependencies and managed Python 3.14.5 under ignored `eval/.local/`. It refuses an existing directory.
 
-`check` tests the scorer and synthetic fixtures offline, **not the model's behaviour**. It checks Pi's version and uses CE's `PiAgent.start()` to allocate a session ID without sending a prompt or accessing the login. CE may warn about parent `node_modules` and Pi print mode not enforcing `permission_mode`. The fixture uses only Node built-ins and relies on the shell restrictions below.
+`check` tests the scorer, parallel scheduling, cancellation and synthetic fixtures offline, **not the model's behaviour**. It checks Pi's version and uses CE's `PiAgent.start()` to allocate a session ID without sending a prompt or accessing the login. CE may warn about parent `node_modules` and Pi print mode not enforcing `permission_mode`. The fixture uses only Node built-ins and relies on the shell restrictions below.
 
 ## Before and after (subscription approval required)
 
-Run this once before editing and again afterwards. Each invocation spends existing Pi Codex subscription quota on one fresh session per scenario. The runner checks the fixtures first, copies the current `skills/` directory including references, and uses `delegationInstructions('prefer')` from the checkout's `settings.ts`.
+Run one batch before editing and another afterwards. Use the same options for both. Do not run concurrent commands in one checkout. The runner checks the fixtures once per batch before spending Pi Codex subscription quota. Each attempt uses a fresh process, scratch directory and Pi session, a copy of `skills/` including references, and `delegationInstructions('prefer')` from the checkout's `settings.ts`.
 
-```powershell
-sh eval/run.sh live all
-```
+**Attempts run in parallel by default**, up to three at once. Exchanges within a session stay sequential. `--runs` sets repetitions per scenario (1–3, default 1). `--parallel` limits simultaneous workers (1–9, default 3), never more than the number of attempts. Higher concurrency can consume quota faster or hit provider limits. It does not add attempts. Choose one command per batch:
 
-Compare the printed outcomes and both `eval/results/<UTC timestamp>/summary.json` files. A new primary failure warrants investigation. A diagnostic alone does not fail the run. Keep track of any uncommitted edits: the summary records the revision and dirty flag, not their contents. Do not compare results from different scoring rules as though they used the same checks.
+- `sh eval/run.sh live all` runs three scenarios at once.
+- `sh eval/run.sh live model --runs 3` runs three independent model sessions at once. Other single cases are `responsive` and `tracker`.
+- `sh eval/run.sh live all --runs 3` runs nine sessions, at most three at once. Add `--parallel 1` for sequential troubleshooting.
 
-- Exit **0**: all scenarios passed. **1**: at least one primary miss in a completed batch. **2**: incomplete evidence. Infrastructure failures stop the batch. A turn cap alone is inconclusive and allows later attempts. Offline setup failures stop before scoring.
+The parent updates the summary atomically after each result and prints outcomes in scenario and repetition order at the end. Compare the printed outcomes and both `eval/results/<UTC timestamp>/summary.json` files. A new primary failure warrants investigation. A diagnostic alone does not fail the run. Keep track of any uncommitted edits: the summary records the revision and dirty flag, not their contents. Do not compare results from different scoring rules as though they used the same checks.
+
+- Exit **0**: all scenarios passed. **1**: at least one primary miss in a completed batch. **2**: incomplete evidence. An infrastructure failure or interruption stops new attempts and cancels active workers. Already started sessions may still consume quota. Completed results remain in the summary; cancelled or unstarted attempts do not count towards rates. Compare `requestedCases` and `requestedRuns` with `results` to identify missing attempts. There are no retries. A turn cap alone is inconclusive and allows later attempts. Offline setup failures stop before scoring.
 - `rates` counts passes over valid attempts, excluding infrastructure and inconclusive results. `checks` lists primary outcomes and `diagnostics` lists secondary observations. Both have per-assertion counts. Partial runs count only observed violations, not assumed passes or missing actions. For example, a rejected tracker write still fails on a capped run. A timeout without such evidence is infrastructure.
-- To focus on one case replace `all` with `responsive`, `model` or `tracker`. For repeated measurement use `sh eval/run.sh live all --runs 3` (maximum three). Small samples show variation, not statistical significance. Do not run concurrent batches in one checkout.
+- `results[].spawns` lists recorded `bb delegate spawn` calls in order, including rejections and retries. Compare `exchange` (0 if unresolved), `exit`, `role` (null if unclear), `checks` and `diagnostics`. Only the profile and reason checks on rejected calls affect the aggregate spawn checks. Partial runs include these details when recorder evidence is available; older summaries and early failures may omit them.
+- `overrides` preserves duplicates but shows only known profile keys and public fixture values. Markers replace unknown keys, redacted or empty values and malformed arguments. `reasons` lists `empty`, `nonblank` or `too long` per parsed reason, never its text. An empty list means none parsed. Malformed switches can affect parsing. These details describe arguments, not the profile a real child used.
+- Small samples show variation, not statistical significance.
 
 ## What determines the verdict
 

@@ -19,6 +19,7 @@ from coder_eval.agents.pi_agent import PiAgent
 from coder_eval.orchestration.task_loader import load_task
 from coder_eval.sandbox import Sandbox
 from attempt import execute
+from batch import batch
 from cases import BASE, HEAD, MOCKS, MODEL, TURNS, task
 from score import infrastructure, reduce_run, rows, spawn_checks
 
@@ -30,7 +31,7 @@ GIT = '/Library/Developer/CommandLineTools/usr/bin/git'
 
 
 def output(*args):
-    return sp.check_output(args, text=True, stderr=sp.DEVNULL).strip()
+    return sp.check_output(args, text=True, stderr=sp.DEVNULL, timeout=30).strip()
 
 
 def prepare(root, case):
@@ -139,20 +140,24 @@ cd "$TRIAL/mock-child"; git status --short'''.replace('ROLE', role)
         raise RuntimeError('checkout observation mismatch')
 
 
-def live(root, case, spec, path):
+def live(root, case, spec, path, stop):
+    if stop.exists():
+        raise KeyboardInterrupt
     auth = root/'agent/auth.json'
     try:
         auth.symlink_to(Path(os.environ['ACCOUNT'])/'.pi/agent/auth.json')
         check = json.loads(output('pi', 'auth', 'check', '--provider', 'openai-codex', '--no-refresh', '--json'))
         if check.get('provider') != 'openai-codex' or check.get('status') != 'ready' or check.get('authType') != 'oauth':
             return infrastructure('Pi OAuth not ready')
+        if stop.exists():
+            raise KeyboardInterrupt
         provider, model = MODEL.split('/', 1)
         listed = output('pi', '--no-approve', '--no-context-files', '--list-models', model)
         if not any(line.split()[:2] == [provider, model] for line in listed.splitlines()):
             return infrastructure('Pi model unavailable')
         cmd = [CE, 'run', path, '--run-dir', root/'trial/result', '--max-parallel', '1']
         try:
-            code = execute(cmd, root/'trial')
+            code = execute(cmd, root/'trial', cancelled=stop.exists)
         except sp.TimeoutExpired:
             # Preserve a known child change or a partial CE report if available.
             if not (root/'trial/child-changed').exists() and not (root/'trial/result/default'/spec['task_id']/'00/task.json').exists():
@@ -166,8 +171,8 @@ def live(root, case, spec, path):
     return result
 
 
-def run(case, policy, spend=False):
-    with tempfile.TemporaryDirectory(dir=LOCAL/'tmp') as tmp:
+def run(case, policy, stop=None):
+    with tempfile.TemporaryDirectory(dir=stop.parent if stop else LOCAL/'tmp') as tmp:
         root = Path(tmp)
         with patch.dict(os.environ, prepare(root, case)), patch.object(tempfile, 'tempdir', str(root/'tmp')):
             if any(shutil.which(m) != str(root/'bin'/m) for m in MOCKS) or 'BB_CLI' in os.environ:
@@ -180,8 +185,8 @@ def run(case, policy, spend=False):
             parsed, _ = load_task(path)
             if parsed.simulation.turns != TURNS[case] or parsed.agent.system_prompt != policy:
                 raise RuntimeError('task mismatch')
-            if spend:
-                return live(root, case, spec, path)
+            if stop is not None:
+                return live(root, case, spec, path, stop)
             probe(root, parsed, case)
 
 
@@ -203,22 +208,72 @@ def rates(results):
     return summary
 
 
+def worker(policy, case, attempt, path):
+    signal.signal(signal.SIGTERM, signal.default_int_handler)
+    signal.signal(signal.SIGHUP, signal.default_int_handler)
+    path = Path(path)
+    stop = path.parent/'stop'
+    try:
+        result = run(case, policy, stop)
+    except KeyboardInterrupt:
+        raise SystemExit(130)
+    except Exception as error:
+        result = infrastructure(type(error).__name__)
+    if result['outcome'] == 'infrastructure':
+        stop.touch()
+    path.write_text(json.dumps(result))
+
+
+def run_batch(directory, summary, cases, parallel, command):
+    jobs = [(case, n) for case in cases for n in range(1, summary['requestedRuns'] + 1)]
+    summary.update(requestedCases=cases, parallel=min(len(jobs), parallel))
+    results = summary['results']
+
+    def save():
+        summary['rates'] = rates(results)
+        pending = directory/'pending'
+        pending.write_text(json.dumps(summary, indent=2) + '\n')
+        pending.replace(directory/'summary.json')
+
+    def publish(job, result):
+        case, attempt = job
+        results.append(dict(case=case, attempt=attempt, **result))
+        results.sort(key=lambda r: jobs.index((r['case'], r['attempt'])))
+        save()
+
+    save()
+    stopped = batch(jobs, summary['parallel'], command, LOCAL/'tmp', publish)
+    for result in results:
+        case = result['case']
+        totals = summary['rates'][case]
+        signals = [name for name, ok in result.get('diagnostics', {}).items() if not ok]
+        print(case, result['attempt'], result['outcome'], f"{totals['passed']}/{totals['valid']} valid",
+              'failures:', result['failed'], 'diagnostics:', signals, flush=True)
+    if stopped or len(results) != len(jobs):
+        print(f'Batch stopped: {len(results)}/{len(jobs)} results recorded', flush=True)
+        return 2
+    if any(r['outcome'] == 'inconclusive' for r in results):
+        return 2
+    return int(any(r['outcome'] == 'miss' for r in results))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('mode', choices=['check', 'live'])
     parser.add_argument('case', choices=['all', *TURNS], default='all', nargs='?')
     parser.add_argument('--runs', type=int, choices=range(1, 4), default=1)
+    parser.add_argument('--parallel', type=int, choices=range(1, 3 * len(TURNS) + 1), default=3)
     args = parser.parse_args()
     if (version('coder-eval') != '0.12.20' or os.environ.get('LOCAL') != str(LOCAL)
             or any(k.startswith('BB_') for k in os.environ) or os.environ.get('TELEMETRY_ENABLED') != 'false'):
         raise SystemExit('Use sh eval/run.sh with the pinned setup')
-    # Unwind the auth link and private scratch on normal termination as well as Ctrl+C.
+    # Also unwind offline preflights on termination.
     signal.signal(signal.SIGTERM, signal.default_int_handler)
     signal.signal(signal.SIGHUP, signal.default_int_handler)
     policy = output('node', '--input-type=module', '-e',
                     "import {delegationInstructions} from '../settings.ts'; console.log(delegationInstructions('prefer'))")
     cases = list(TURNS) if args.case == 'all' else [args.case]
-    suite = unittest.defaultTestLoader.discover(str(HERE), 'test_score.py')
+    suite = unittest.defaultTestLoader.discover(str(HERE), 'test_*.py')
     if not suite.countTestCases() or not unittest.TextTestRunner().run(suite).wasSuccessful():
         raise SystemExit(1)
     for case in cases:
@@ -233,27 +288,8 @@ def main():
     summary = dict(revision=output(GIT, 'rev-parse', 'HEAD'), dirty=bool(output(GIT, 'status', '--porcelain')),
                    model=MODEL, thinking='low', coderEval=version('coder-eval'), requestedRuns=args.runs,
                    policySha256=hashlib.sha256(policy.encode()).hexdigest(), results=results)
-    for case in cases:
-        for attempt in range(1, args.runs + 1):
-            try:
-                result = run(case, policy, spend=True)
-            except Exception as error:
-                result = infrastructure(type(error).__name__)
-            results.append(dict(case=case, attempt=attempt, **result))
-            summary['rates'] = rates(results)
-            pending = directory/'pending'
-            pending.write_text(json.dumps(summary, indent=2) + '\n')
-            pending.replace(directory/'summary.json')
-            totals = summary['rates'][case]
-            signals = [name for name, ok in result.get('diagnostics', {}).items() if not ok]
-            print(case, attempt, result['outcome'], f"{totals['passed']}/{totals['valid']} valid",
-                  'failures:', result['failed'], 'diagnostics:', signals, flush=True)
-            if result['outcome'] == 'infrastructure':
-                raise SystemExit(2)
-    if any(r['outcome'] == 'inconclusive' for r in results):
-        raise SystemExit(2)
-    if any(r['outcome'] == 'miss' for r in results):
-        raise SystemExit(1)
+    command = [PYTHON, '-c', 'import sys, run; run.worker(*sys.argv[1:])', policy]
+    raise SystemExit(run_batch(directory, summary, cases, args.parallel, command))
 
 
 if __name__ == '__main__':
