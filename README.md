@@ -26,7 +26,7 @@ bb plugin source delegate
 bb plugin list
 ```
 
-`^0.4.0` tracks compatible `0.4.x` releases. To pin exactly `v0.4.2`, replace `@^0.4.0` with `@v0.4.2`. A bare URL tracks the default branch. Verify the source and commit with `source` and the running version with `list`.
+`^0.4.0` tracks compatible `0.4.x` releases. To pin exactly `v0.4.3`, replace `@^0.4.0` with `@v0.4.3`. A bare URL tracks the default branch. Verify the source and commit with `source` and the running version with `list`.
 
 If you installed Delegate with `^0.3.0`, that range excludes `0.4.x`. Use this command instead of reinstalling to switch to `0.4.x` and install the latest compatible release:
 
