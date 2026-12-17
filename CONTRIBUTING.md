@@ -15,6 +15,23 @@ npm run verify
 
 Verification uses a fake bb host and doesn’t install or reload the plugin. See the [regression checklist](REGRESSION.md) for manual checks.
 
+## Release a patch (maintainers)
+
+Use PowerShell 7.3 or later in an interactive terminal, Git, `gh` authenticated to github.com with release access, npm and bb. Run `npm ci` first. Start at the repository root on clean `main`, with the previous release tag available locally. `origin` must use the same HTTPS or SSH URL for fetch and push (`https://github.com/nickcox/bb-plugin-delegate.git` or `git@github.com:nickcox/bb-plugin-delegate.git`). The helper checks that GitHub reports push permission for the account before preparation and again after confirmation. This doesn’t guarantee the token has all required scopes. Fetch the latest history and tags yourself. Local `main` may be ahead of GitHub, but must include remote `main`.
+
+```powershell
+./scripts/release.ps1 -Version 0.4.4 -DryRun
+./scripts/release.ps1 -Version 0.4.4
+```
+
+The preview reads GitHub and Git without fetching, writing files, running builds or publishing. It lists unpublished commits and shows the commands with a placeholder for the new commit. Notes default to commit subjects since the previous tag. To supply Markdown instead, add `-NotesFile ../notes.md` to both commands. Keep the file outside the checkout.
+
+The real run creates `release/v0.4.4`, updates the package and lock versions and README pin, runs `npm run verify` and `bb plugin publish --check`, then commits the metadata there. Review the diff, warnings, notes, account, commit and commands. Keep the checkout and refs unchanged during the run. Only typing `release v0.4.4` at the prompt authorises the new lightweight tag, atomic push of main and tag, local fast-forward and GitHub release. The script checks the pushed refs and published release. It never publishes to npm, changes repository topics or installs the plugin. For a new minor or major series, prepare the release manually and review the README install range and upgrade instructions.
+
+- **Cancelled or checks failed:** inspect `git status` and `git diff --cached`. The branch and any edits stay in place. Resolve edits before `git switch main`. Keep or rename the preparation branch before starting another attempt with the same version. The script won’t reuse an existing branch.
+- **Push failed or outcome unclear:** compare `git ls-remote origin refs/heads/main refs/tags/v0.4.4` and `git rev-parse main refs/tags/v0.4.4` with the reviewed SHA. Never force a push or move a tag. If neither remote ref changed, resolve the failure and retry the reviewed atomic push only after checking the local tag and remote history again. Stop and investigate any unexpected refs.
+- **Git succeeded but publication failed:** with both remote refs at the reviewed SHA, fast-forward local `main` if needed (`git switch main`, then `git merge --ff-only <reviewed-SHA>`). Check `gh release view v0.4.4 --repo github.com/nickcox/bb-plugin-delegate`. If the release is absent, retry only the printed `gh release create` command, then check again. Don’t rerun the whole release.
+
 ## Try a local build
 
 A local install runs the checkout with full trust. Review the code first. In a bb setup without another copy of Delegate installed, run this from the repository root:
