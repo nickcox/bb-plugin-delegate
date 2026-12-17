@@ -36,11 +36,13 @@ Three options apply only to the request. You can’t save them with `bb delegate
 | `kind` | Supervisor chooses | `document` for documentation-only changes, `implement` for other changes or `investigate` for an answer |
 | `base` | Current branch in the target checkout | Branch to start worktrees from |
 
-The supervisor respects an explicit kind. With **Let the supervisor choose**, it chooses by what you want done, not the file extension. A code change with a guide update uses Implement. A request to explain the guide without changing it uses Investigate.
+The supervisor respects an explicit kind. With **Let the supervisor choose**, it chooses by what you want done, not the file extension. A code change with a guide update uses Implement even if split into separate tasks. A request to explain the guide without changing it uses Investigate.
 
 `/delegate kind=document Update the setup guide to match the current installation commands.`
 
-Document uses its own model profile but counts as an implementation throughout this guide. It follows the same worktree, commit, review, fix and landing rules. The supervisor checks clarity, terminology, repetition and accuracy against the source. Checks can include links, anchors, formatting and a documentation build rather than unrelated code tests.
+Document uses its own model profile but counts as an implementation throughout this guide. It follows the same worktree, commit, review, fix and landing rules. The supervisor checks the diff changes only documentation. If code or configuration must change, the child stops and reports why. The supervisor asks you before proceeding unless it chose Document automatically and you already authorised those changes. In that case it starts an Implement child with the Implement profile and relevant checks.
+
+The supervisor checks clarity, terminology, repetition and accuracy against the source. Checks can include links, anchors, formatting and a documentation build rather than unrelated code tests.
 
 If a fix depends on facts nobody has established yet, the supervisor can investigate first and include the findings in the implementation brief. Investigators are instructed to leave the project unchanged. This isn’t a read-only sandbox. The supervisor [checks for changes](#review-and-fixes), and a tracked investigation can still update the tracker. For a bug, the report should explain how to reproduce it, where the failing case differs from a working one and what evidence supports the proposed cause.
 
@@ -186,7 +188,7 @@ For each key, a one-run choice takes precedence over the thread setting, then th
 
 ### Automatic delegation
 
-With `off`, use `/delegate` or ask explicitly. `prefer` asks the agent to delegate investigation and implementation but allows quick reads and trivial edits of a line or two. `strict` tells it to delegate coding, documentation changes, investigation, bug reproduction and audits, and not to edit project files itself. It can still read files to plan, answer questions and review work.
+With `off`, use `/delegate` or ask explicitly. `prefer` asks the agent to delegate investigations, documentation changes and coding but allows quick answers and trivial edits of a line or two. `strict` tells it to delegate coding, documentation changes, investigation, bug reproduction and audits, and not to edit project files itself. It can still read files to plan, answer questions and review work.
 
 The policy gives instructions only to top-level threads that aren’t forks. It doesn’t enforce permissions. Even under `strict`, you can explicitly ask the agent to do a particular task itself.
 

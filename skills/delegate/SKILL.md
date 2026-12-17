@@ -62,7 +62,11 @@ Invoking this skill authorises spawning child threads and worktrees, sending the
 - **Document** – change only project documentation. Choose by the requested outcome, not by file extension.
 - **Investigate** – the result is knowledge: a report that answers questions about the code, a bug, a design choice or an audit. An investigation never changes the project.
 
-Respect an explicit kind. Otherwise choose Document for documentation-only changes, Implement for other changes and Investigate for read-only answers. When a change depends on facts nobody has established yet (the cause of a bug, which approach fits), run an investigation first and use its report in the implementation brief. Say which kind you chose in your plan.
+Respect an explicit kind. Otherwise choose Document for documentation-only changes, Implement for other changes and Investigate for read-only answers. Keep mixed code and documentation requests with Implement even when split.
+
+If code or configuration changes are necessary, stop and ask the user if they explicitly chose Document or did not authorise those changes. If Auto chose Document but the request already authorises those changes, brief a new Implement child with its own profile and appropriate checks. Never assign them to the Document child.
+
+When a change depends on facts nobody has established yet (the cause of a bug, which approach fits), run an investigation first and use its report in the implementation brief. Say which kind you chose in your plan.
 
 Document is an implementation. Throughout this skill and the tracker adapters, every instruction for implementations and implementers applies to Document, including worktree checks, commits, reviews, fixes, landing, recovery and reporting. Record `document` as the kind and child role. Use only its own profile overrides, never the Implement profile.
 
@@ -172,7 +176,7 @@ For an implementation, also:
 - **Git** – give the expected starting SHA and require the child to check HEAD and confirm a clean worktree before editing. Stop on a mismatch or unexpected changes. Commit on the worktree's branch; do not push, merge, rebase onto other branches or touch the base branch. Make fixes in new commits rather than amending, so each pass can be reviewed on its own.
 - **Final reply** – a summary of the change, the commits made, each check run and its result, any deviation from the brief, and any open questions.
 
-For Document, name the audience and sources to verify. Require clear wording, consistent project terminology, accurate claims and examples, and no repetition. Include these criteria in the independent review brief and check them yourself against the source. Check links, anchors and formatting where relevant, and run the documentation build when appropriate. Follow required repository checks but do not request unrelated executable tests by default.
+For Document, tell the child to change only documentation and to stop and report if code or configuration changes are necessary. Name the audience and sources to verify. Require clear wording, consistent project terminology, accurate claims and examples, and no repetition. Include these criteria in the independent review brief and check them yourself against the source. Check links, anchors and formatting where relevant, and run the documentation build when appropriate. Follow required repository checks but do not request unrelated executable tests by default.
 
 For an investigation, also:
 
@@ -214,6 +218,7 @@ For an implementation:
 1. Get the worktree path with `bb environment show <environmentId> --json`. Record the branch and full HEAD SHA (`git -C <path> rev-parse HEAD`). Read `git -C <path> diff <base-sha>...<reviewed-sha>` or `bb git diff <environmentId> --target branch_committed --merge-base-branch <base-sha>` with HEAD at that SHA. Include the full proposed change against the intended destination if it differs.
 2. Run the checks yourself in the worktree and read the results.
 3. Confirm that:
+   - for Document, the actual diff changes only documentation. Check the content and effect of each change, not file extensions. Reject any out-of-scope changes and follow the rules under Kinds
    - every acceptance criterion is met, with evidence from the agreed checks, including tests for behaviour changes
    - there are no unrelated changes, leftover debugging code or uncommitted files
    - the change follows the repository's conventions and AGENTS.md

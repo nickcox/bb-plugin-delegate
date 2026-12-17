@@ -342,7 +342,7 @@ export function delegationInstructions(
   const rule =
     mode === "strict"
       ? "Delegation policy (Delegate plugin, strict): do not change project files yourself. Delegate all coding, documentation changes, investigation, bug reproduction and audits. You may read files to plan, answer questions and review delegated work."
-      : "Delegation policy (Delegate plugin, prefer): delegate investigation and implementation rather than doing them yourself. You may read code to plan or answer a quick question, and make a trivial edit of a line or two yourself.";
+      : "Delegation policy (Delegate plugin, prefer): delegate investigations, documentation changes and coding rather than doing them yourself. You may read code to plan or answer a quick question, and make a trivial edit of a line or two yourself.";
   return [rule, ...DELEGATION_COMMON].join("\n");
 }
 

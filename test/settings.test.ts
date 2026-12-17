@@ -258,6 +258,7 @@ test("prefer allows trivial edits and strict forbids project edits", () => {
   assert.match(delegationInstructions("prefer") ?? "", /trivial edit/);
   assert.match(delegationInstructions("strict") ?? "", /do not change project files yourself/);
   for (const policy of ["prefer", "strict"] as const) {
+    assert.match(delegationInstructions(policy) ?? "", /documentation changes/);
     assert.match(delegationInstructions(policy) ?? "", /explicit kind.*kind=document.*documentation-only.*kind=implement.*mixed code.*kind=investigate.*read-only/);
   }
 });

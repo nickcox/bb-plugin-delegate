@@ -243,12 +243,19 @@ test("Markdown and task pickers in the run dialog", async t => {
     };
     openRunDialog(global.composer);
     await user.selectOptions(await screen.findByLabelText('Task'), 'file');
-    assert.ok(screen.getByText('Document', { selector: 'label, span, div' }));
-    await user.selectOptions(screen.getByLabelText('Kind'), 'document');
+    const documentProfile = () => screen.queryByText('Document', { selector: ':not(option)' });
+    const chooseKind = kind => user.selectOptions(screen.getByLabelText('Kind'), kind);
+    assert.ok(documentProfile());
+    await chooseKind('document');
+    assert.ok(documentProfile());
     assert.equal(screen.queryByText('Implementer'), null);
     assert.equal(screen.queryByText('Investigator'), null);
-    assert.ok(screen.getByLabelText('Independent review'));
-    await user.selectOptions(screen.getByLabelText('Kind'), 'auto');
+    assert.equal(screen.queryByText('Reviewer'), null);
+    for (const kind of ['implement', 'investigate']) {
+      await chooseKind(kind);
+      assert.equal(documentProfile(), null);
+    }
+    await chooseKind('auto');
     await user.type(screen.getByLabelText('File path'), 'notes.md');
     await user.type(screen.getByLabelText('Extra instructions'), 'check tests');
     await user.selectOptions(screen.getByLabelText('Divide into tasks'), 'off');
@@ -281,6 +288,9 @@ test("Markdown and task pickers in the run dialog", async t => {
     await user.selectOptions(dialog.getByLabelText('Independent review'), 'auto');
     await user.click(dialog.getByRole('button', { name: 'Close' }));
     assert.equal(screen.getByLabelText('Independent review').value, 'auto');
+    await chooseKind('document');
+    assert.ok(documentProfile());
+    assert.ok(screen.getByText('Reviewer'));
     assert.equal(screen.getByLabelText('Divide into tasks').value, 'off');
     assert.equal(screen.getByLabelText('Task').value, 'file');
     assert.equal(screen.getByLabelText('File path').value, 'notes.md');
