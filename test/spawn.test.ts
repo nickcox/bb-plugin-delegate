@@ -108,17 +108,29 @@ test("each worktree spawn reads current settings at all levels and current threa
   ]);
 });
 
+test("Document inherits the supervisor and accepts only its own run overrides", async t => {
+  const { spawn, run, kv } = await setup(t);
+  await kv.set("global", { provider: "pi", model: "sol", reasoning: "medium" });
+  assert.equal((await spawn("document", ...reuse)).profile.model, "astra");
+  assert.equal((await spawn("document", ...reuse, "--override", "documentModel=sol", ...reason)).profile.model, "sol");
+  assert.equal((await spawn("document", ...reuse)).profile.model, "astra");
+  for (const [role, key] of [["implement", "documentModel"], ["document", "model"]] as const) {
+    assert.notEqual((await run([role, ...reuse, "--override", `${key}=sol`, ...reason])).exitCode, 0);
+  }
+});
+
 test("all roles use the target workspace and keep supervisor profiles and notifications", async t => {
   const { harness, kv, state, spawn, children, queries } = await setup(t);
   harness.inspection.sdk.stub("projects.list", () => [{ id: "target" }]);
   await kv.set("project:project", {
     provider: "pi", model: "sol", reasoning: "medium",
+    documentProvider: "pi", documentModel: "sol", documentReasoning: "medium",
     investigateProvider: "pi", investigateModel: "sol", investigateReasoning: "medium",
     reviewProvider: "pi", reviewModel: "sol", reviewReasoning: "medium",
   });
   await kv.set("project:target", { model: "missing" });
   state.environment.projectId = "target";
-  for (const role of ["implement", "investigate", "review"]) {
+  for (const role of ["implement", "document", "investigate", "review"]) {
     for (const destination of [worktree, reuse]) {
       await spawn(role, "--project", "target", ...destination);
       const child = children.at(-1)!;
@@ -171,9 +183,11 @@ test("implementation reuse requires a confirmed ready managed Git worktree befor
     { lifecycle: { phase: "retiring" } }, { lifecycle: undefined }, { path: null },
   ]) {
     Object.assign(state, { environment: { ...ready, ...change } });
-    const result = await run(["implement", ...reuse]);
-    assert.notEqual(result.exitCode, 0);
-    assert.match(result.stderr ?? "", /managed Git worktree.*--machine.*--base-branch/);
+    for (const role of ["implement", "document"]) {
+      const result = await run([role, ...reuse]);
+      assert.notEqual(result.exitCode, 0);
+      assert.match(result.stderr ?? "", /managed Git worktree.*--machine.*--base-branch/);
+    }
   }
   for (const change of [{ projectId: "other" }, { hostId: "" }, { id: "other" }]) {
     state.environment = { ...ready, ...change };

@@ -282,7 +282,7 @@ test("an intervening submission or attachment change cancels the send", async ()
 test("switching kind retains shared limits but excludes hidden options and profiles", () => {
   const run = {
     land: "pr", review: "independent", passes: 17, model: "impl",
-    investigateModel: "investigator", reviewModel: "reviewer",
+    documentModel: "writer", investigateModel: "investigator", reviewModel: "reviewer",
   } as const;
   assert.ok(runFields("investigate", run.review).includes("passes"));
   assert.deepEqual(runArguments(DEFAULT_SETTINGS, run, "investigate").split(" ").sort(),
@@ -290,7 +290,10 @@ test("switching kind retains shared limits but excludes hidden options and profi
   const implementation = runArguments(DEFAULT_SETTINGS, run, "implement");
   assert.match(implementation, /land=pr/);
   assert.match(implementation, /reviewModel=reviewer/);
-  assert.doesNotMatch(implementation, /investigateModel/);
+  assert.doesNotMatch(implementation, /investigateModel|documentModel/);
+  assert.deepEqual(runArguments(DEFAULT_SETTINGS, run, "document").split(" ").sort(),
+    ["documentModel=writer", "land=pr", "passes=17", "review=independent", "reviewModel=reviewer"]);
+  assert.doesNotMatch(runArguments(DEFAULT_SETTINGS, { ...run, review: "supervisor" }, "document"), /reviewModel/);
   assert.doesNotMatch(runArguments(DEFAULT_SETTINGS, { ...run, review: "supervisor" }, "auto"), /reviewModel/);
 });
 

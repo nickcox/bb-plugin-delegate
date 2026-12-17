@@ -585,7 +585,7 @@ test("picker clears stale reasoning and one-run arguments survive CLI resolution
     ...target, level: "project", set: { reviewProvider: "pi", reviewModel: "obsolete", reviewReasoning: "high" },
   }) as SettingsView;
   assert.ok(saved.profiles.review.issue);
-  for (const role of ["implement", "investigate", "review"] as const) {
+  for (const role of ["implement", "document", "investigate", "review"] as const) {
     const keys = PROFILE_KEYS[role];
     const text = runArguments(saved.values, {
       [keys.provider]: pick.provider, [keys.model]: pick.model, [keys.reasoning]: pick.reasoning,
@@ -636,7 +636,7 @@ test("run picker profiles survive changes to saved settings for every role", asy
   const harness = await setUp();
   t.after(() => harness.lifecycle.dispose());
   const target = { threadId: "thr_1" };
-  for (const role of ["implement", "investigate", "review"] as const) {
+  for (const role of ["implement", "document", "investigate", "review"] as const) {
     const keys = PROFILE_KEYS[role];
     const profile = (provider: string, model: string, reasoning: string) => ({
       [keys.provider]: provider, [keys.model]: model, [keys.reasoning]: reasoning,
@@ -708,10 +708,30 @@ test("an unknown provider in saved settings is flagged", async (t) => {
   assert.match(view.profiles.implement.issue ?? "", /Unknown provider "not-a-provider"/);
 });
 
+test("Document settings persist independently and warn at the affected level", async t => {
+  const harness = await setUp();
+  t.after(() => harness.lifecycle.dispose());
+  const target = { threadId: "thr_1" };
+  const before = await settingsFor(harness, target);
+  assert.equal(before.profiles.document.sameAsThread, true);
+  const result = await harness.behavior.runCli(["set", "documentProvider", "pi", "--level", "global"], target);
+  assert.equal(result.exitCode, 0, result.stderr);
+  assert.match(result.stdout ?? "", /Warning \(document\)/);
+  await harness.behavior.callRpc("settings_update", {
+    ...target, level: "project", set: { documentModel: modelIds.pi, documentReasoning: "high" },
+  });
+  const saved = await settingsFor(harness, target);
+  assert.ok(saved.profileIssues.global.document);
+  assert.deepEqual(saved.profiles.document, {
+    provider: "pi", model: modelIds.pi, reasoning: "high", sameAsThread: false, issue: null,
+  });
+  assert.deepEqual(saved.profiles.implement, before.profiles.implement);
+});
+
 test("the CLI refuses unknown provider IDs for every role without saving them", async (t) => {
   const harness = await setUp();
   t.after(() => harness.lifecycle.dispose());
-  for (const key of ["provider", "investigateProvider", "reviewProvider"] as const) {
+  for (const key of ["provider", "documentProvider", "investigateProvider", "reviewProvider"] as const) {
     const result = await harness.behavior.runCli(
       ["set", key, "not-a-provider", "--level", "global"],
       {},

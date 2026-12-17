@@ -39,6 +39,7 @@ import {
 const KIND_LABELS: Record<TaskKind, string> = {
   auto: "Let the supervisor choose",
   implement: "Implement",
+  document: "Document",
   investigate: "Investigate",
 };
 
@@ -392,6 +393,7 @@ function DelegateForm({ dialog, composer, onClose }: {
           values={{ ...settings.values, ...run }}
           issues={{
             implement: savedIssue("implement"),
+            document: savedIssue("document"),
             investigate: savedIssue("investigate"),
             review: savedIssue("review"),
           }}

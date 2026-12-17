@@ -29,7 +29,7 @@ function ReviewRow({ supervisor, params }: { supervisor: string; params: ReturnT
   const readChild = useCallback(async () => {
     const child = await sdk.threads.get({ threadId: childId }).catch(() => null);
     if (child?.id !== childId || child.parentThreadId !== supervisor) return null;
-    return child.title?.trim().replace(/^Implement:\s*/i, "") || "";
+    return child.title?.trim().replace(/^(?:Implement|Document):\s*/i, "") || "";
   }, [sdk, childId, supervisor]);
   useEffect(() => {
     let current = true;

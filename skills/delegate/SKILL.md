@@ -1,6 +1,6 @@
 ---
 name: delegate
-description: Act as supervisor for coding work – hand implementation or investigation to a bb child thread, review the result yourself (with an independent reviewer when needed), send it back for fixes up to a limit, and stop for the user only when a decision is theirs. Use when the user runs /delegate, asks you to delegate, supervise or hand off work, or when the delegation policy in your instructions applies.
+description: Act as supervisor for project work – hand coding, documentation changes or investigation to a bb child thread, review the result yourself (with an independent reviewer when needed), send it back for fixes up to a limit, and stop for the user only when a decision is theirs. Use when the user runs /delegate, asks you to delegate, supervise or hand off work, or when the delegation policy in your instructions applies.
 ---
 
 # Delegate
@@ -26,7 +26,7 @@ bb delegate spawn --json --role investigate \
   --override-reason 'User requested Opus 5.5 for this investigation'
 ```
 
-`same` clears one key; clearing all three restores supervisor inheritance. Forward the picker's explicit `reasoning=same` (or `investigateReasoning=same` or `reviewReasoning=same`) for a model without selectable levels. If the request is ambiguous, the project or machine is unclear or validation fails (including when the selected model does not support the retained reasoning level), explain why and ask what to use. Never guess, substitute a model or level, or bypass the plugin.
+`same` clears one key; clearing all three restores supervisor inheritance. Forward the picker's explicit `reasoning=same` (or `documentReasoning=same`, `investigateReasoning=same` or `reviewReasoning=same`) for a model without selectable levels. If the request is ambiguous, the project or machine is unclear or validation fails (including when the selected model does not support the retained reasoning level), explain why and ask what to use. Never guess, substitute a model or level, or bypass the plugin.
 
 | Setting | Meaning |
 | --- | --- |
@@ -38,6 +38,7 @@ bb delegate spawn --json --role investigate \
 | `tracker` | `auto` (default), `none`, `bb-tasks`, `taskmd` or `custom` |
 | `trackerUpdates` | `auto` (default: write to bb Tasks, read only for trackers that store tasks in files), `on` (allow writes) or `off` (read only) |
 | `trackerGuide` | Path to the adapter for `tracker=custom`; empty by default |
+| `documentProvider`, `documentModel`, `documentReasoning` | Document profile (empty: this thread's own) |
 | `investigateProvider`, `investigateModel`, `investigateReasoning` | Investigator profile (empty: this thread's own) |
 | `review` | Independent review of implementation work: `auto` (when you judge the change risky), `supervisor` (never; you review alone), `independent` (every implementation task) |
 | `reviewProvider`, `reviewModel`, `reviewReasoning` | Independent reviewer profile (empty: this thread's own) |
@@ -47,7 +48,7 @@ Three settings exist only in the request:
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
-| `kind` | you choose | `implement` or `investigate`; see Kinds |
+| `kind` | you choose | `implement`, `document` or `investigate`; see Kinds |
 | `task` | none | `conversation`, a file path, a tracker ID, `next` or `next:<goal-id>`. Put values with spaces in double quotes; see Task source |
 | `base` | the current branch in the target checkout | Branch each worktree starts from |
 
@@ -57,10 +58,13 @@ Invoking this skill authorises spawning child threads and worktrees, sending the
 
 ## Kinds
 
-- **Implement** – the result is a change to the project: commits on a worktree branch.
+- **Implement** – change the project, including tasks that combine code and documentation.
+- **Document** – change only project documentation. Choose by the requested outcome, not by file extension.
 - **Investigate** – the result is knowledge: a report that answers questions about the code, a bug, a design choice or an audit. An investigation never changes the project.
 
-If the request names `kind`, use it. Otherwise choose: implement when the task asks for a change, investigate when it asks for an answer. When a change depends on facts nobody has established yet (the cause of a bug, which approach fits), run an investigation first and use its report in the implementation brief. Say which kind you chose in your plan.
+Respect an explicit kind. Otherwise choose Document for documentation-only changes, Implement for other changes and Investigate for read-only answers. When a change depends on facts nobody has established yet (the cause of a bug, which approach fits), run an investigation first and use its report in the implementation brief. Say which kind you chose in your plan.
+
+Document is an implementation. Throughout this skill and the tracker adapters, every instruction for implementations and implementers applies to Document, including worktree checks, commits, reviews, fixes, landing, recovery and reporting. Record `document` as the kind and child role. Use only its own profile overrides, never the Implement profile.
 
 ## Task source
 
@@ -168,6 +172,8 @@ For an implementation, also:
 - **Git** – give the expected starting SHA and require the child to check HEAD and confirm a clean worktree before editing. Stop on a mismatch or unexpected changes. Commit on the worktree's branch; do not push, merge, rebase onto other branches or touch the base branch. Make fixes in new commits rather than amending, so each pass can be reviewed on its own.
 - **Final reply** – a summary of the change, the commits made, each check run and its result, any deviation from the brief, and any open questions.
 
+For Document, name the audience and sources to verify. Require clear wording, consistent project terminology, accurate claims and examples, and no repetition. Include these criteria in the independent review brief and check them yourself against the source. Check links, anchors and formatting where relevant, and run the documentation build when appropriate. Follow required repository checks but do not request unrelated executable tests by default.
+
 For an investigation, also:
 
 - **No changes** – do not commit. In the current environment, work read-only. Skip commands that write files, including generated output, and report what you could not verify. Only in a new isolated investigation worktree may you create temporary scripts or fixtures. Remove only those you created and can still identify as your own.
@@ -184,7 +190,7 @@ A new worktree starts from committed history, so it cannot see uncommitted chang
 
 To find an existing environment, run `bb environment list --project <project-id> --host <machine-id> --status ready --json`. Use `--offset` to check subsequent pages if needed. Verify the ID with `bb environment show <id> --json`: match `projectId`, `hostId` and `path` to the intended workspace and confirm it is ready. Ask if you cannot identify a unique match.
 
-By default, spawn in a new worktree. For implementation, `--environment` is allowed only for a ready bb-managed Git worktree in the target project, never an ordinary checkout. Use `--role implement` for changes or `--role investigate` for answers. Read the brief locally and pass its contents as one quoted argument:
+By default, spawn in a new worktree. For implementation, `--environment` is allowed only for a ready bb-managed Git worktree in the target project, never an ordinary checkout. Match the role and title to the kind. For Document use `--role document` and `Document: <short task title>` in the example below. For answers use `--role investigate` and `Investigate: <short task title>`. Read the brief locally and pass its contents as one quoted argument:
 
 ```sh
 bb delegate spawn --json --role implement \
@@ -208,7 +214,7 @@ For an implementation:
 1. Get the worktree path with `bb environment show <environmentId> --json`. Record the branch and full HEAD SHA (`git -C <path> rev-parse HEAD`). Read `git -C <path> diff <base-sha>...<reviewed-sha>` or `bb git diff <environmentId> --target branch_committed --merge-base-branch <base-sha>` with HEAD at that SHA. Include the full proposed change against the intended destination if it differs.
 2. Run the checks yourself in the worktree and read the results.
 3. Confirm that:
-   - every acceptance criterion is met, with tests that show the behaviour
+   - every acceptance criterion is met, with evidence from the agreed checks, including tests for behaviour changes
    - there are no unrelated changes, leftover debugging code or uncommitted files
    - the change follows the repository's conventions and AGENTS.md
    - anything the implementer reported as a deviation or open question is resolved
@@ -249,7 +255,7 @@ bb thread tell <thread-id> --message-file "$BB_THREAD_STORAGE/delegate/<task>/fi
 
 Each fix message lists numbered findings, each with the file and line, what is wrong and what you expect instead. Mark which findings must be fixed and which are optional. Ask for the same final reply format as the brief. For an investigation, send follow-up questions the same way; each round counts as a pass.
 
-Each message sent back is one pass. Keep count per task and include it in the message ("Fix pass 2 of 5"). Fix the code through the implementer, not yourself, so the review stays independent.
+Each message sent back is one pass. Keep count per task and include it in the message ("Fix pass 2 of 5"). Request fixes from the implementer, not yourself, so the review stays independent.
 
 ## 6. Stop conditions
 

@@ -212,6 +212,10 @@ test("a chosen kind is named in the request; auto leaves the choice to the super
     }).text,
     "/delegate kind=investigate investigateModel=gpt-6.2-sol task=conversation",
   );
+  assert.equal(
+    buildDelegateMessage("/delegate", { ...request, kind: "document", settingsText: "documentModel=writer" }).text,
+    "/delegate kind=document documentModel=writer task=conversation",
+  );
 });
 
 test("investigation and review have their own defaults", () => {
@@ -253,7 +257,9 @@ test("prefer and strict suggest a useful next action without starting it", () =>
 test("prefer allows trivial edits and strict forbids project edits", () => {
   assert.match(delegationInstructions("prefer") ?? "", /trivial edit/);
   assert.match(delegationInstructions("strict") ?? "", /do not change project files yourself/);
-  assert.match(delegationInstructions("prefer") ?? "", /kind=investigate/);
+  for (const policy of ["prefer", "strict"] as const) {
+    assert.match(delegationInstructions(policy) ?? "", /explicit kind.*kind=document.*documentation-only.*kind=implement.*mixed code.*kind=investigate.*read-only/);
+  }
 });
 
 test("at most four child threads run at once unless changed, within 1 to 10", () => {

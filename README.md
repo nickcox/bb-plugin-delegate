@@ -4,7 +4,7 @@ Use `/delegate` in a bb thread to get an investigation report or a reviewed chan
 
 ```mermaid
 flowchart TD
-    S[Supervisor plans the task] --> I[Implement in a Git worktree]
+    S[Supervisor plans the task] --> I[Implement or Document in a Git worktree]
     S --> Q[Investigate and report]
     I --> R[Supervisor reviews the result]
     Q --> R
@@ -52,7 +52,9 @@ For a change, describe the behaviour you want and how to check it:
 /delegate kind=implement Reject empty email addresses on the sign-up form. Add a test for whitespace-only input.
 ```
 
-The implementer commits on a worktree branch. The supervisor reviews the diff, runs checks and requests independent review for risky changes by default. To require a separate reviewer even for a small change:
+For documentation alone, try `/delegate kind=document Update the setup guide to match the install script.` Document has its own model settings. The supervisor chooses it automatically for documentation-only changes and uses Implement for mixed code and documentation.
+
+For either kind, the implementer commits on a worktree branch. The supervisor reviews the diff, runs checks and requests independent review for risky changes by default. To require a separate reviewer even for a small change:
 
 ```text
 /delegate review=independent Fix the off-by-one error on the last page of search results. Test an exact multiple of the page size.

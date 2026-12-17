@@ -56,6 +56,7 @@ const profileViewSchema = z.object({
 });
 const profileIssuesSchema = z.object({
   implement: z.string().nullable(),
+  document: z.string().nullable(),
   investigate: z.string().nullable(),
   review: z.string().nullable(),
 });
@@ -77,6 +78,7 @@ const settingsViewSchema = z.object({
    */
   profiles: z.object({
     implement: profileViewSchema,
+    document: profileViewSchema,
     investigate: profileViewSchema,
     review: profileViewSchema,
   }),
@@ -327,14 +329,14 @@ export default async function plugin(bb: BbPluginApi) {
         }
         return checkProfile(profile, scope);
       }
-      const [implement, investigate, review] = await Promise.all([
-        check("implement"), check("investigate"), check("review"),
+      const [implement, document, investigate, review] = await Promise.all([
+        check("implement"), check("document"), check("investigate"), check("review"),
       ]);
-      return { implement, investigate, review };
+      return { implement, document, investigate, review };
     }
     async function issues(values: DelegateSettings) {
-      const { implement, investigate, review } = await profiles(values);
-      return { implement: implement.issue, investigate: investigate.issue, review: review.issue };
+      const { implement, document, investigate, review } = await profiles(values);
+      return { implement: implement.issue, document: document.issue, investigate: investigate.issue, review: review.issue };
     }
     const [global, project, saved, effective] = await Promise.all([
       issues(levels.global), issues(projectValues), issues(resolved.values), profiles(resolved.values, run),
@@ -600,11 +602,11 @@ export default async function plugin(bb: BbPluginApi) {
         spawn: cliCommand({
           summary: "Spawn a child using this supervisor's current role profile (returns JSON)",
           options: {
-            role: { type: "enum", required: true, values: ["implement", "investigate", "review"], description: "Child role" },
+            role: { type: "enum", required: true, values: ["implement", "document", "investigate", "review"], description: "Child role" },
             title: { type: "string", required: true, description: "Child thread title" },
             prompt: { type: "string", required: true, description: "Brief text, not a filename" },
             project: { type: "string", repeatable: true, description: "One target project ID (defaults to the supervisor's project)" },
-            environment: { type: "string", description: "Target project environment ID (implement requires a ready bb-managed Git worktree)" },
+            environment: { type: "string", description: "Target project environment ID (implement and document require a ready bb-managed Git worktree)" },
             machine: { type: "string", description: "Machine ID for a new worktree" },
             "base-branch": { type: "string", description: "Base ref for a new worktree" },
             override: { type: "string", repeatable: true, description: "Explicit run-only role key=value" },
@@ -664,7 +666,7 @@ export default async function plugin(bb: BbPluginApi) {
                   code: "invalid_environment",
                 });
               }
-              if (role === "implement" && (existing.status !== "ready" ||
+              if ((role === "implement" || role === "document") && (existing.status !== "ready" ||
                   existing.lifecycle?.phase !== "active" || existing.hostLifecycle !== "active" ||
                   existing.isGitRepo !== true || existing.isWorktree !== true || existing.managed !== true ||
                   typeof existing.path !== "string" || !existing.path.trim())) {

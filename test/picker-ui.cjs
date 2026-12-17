@@ -53,7 +53,7 @@ test("Markdown and task pickers in the run dialog", async t => {
   };
   global.rpc = { call: async () => ({
     environmentId: "e", threadId: "t", values: DEFAULT_SETTINGS,
-    profiles: { implement: { issue: null }, investigate: { issue: null }, review: { issue: null } },
+    profiles: { implement: { issue: null }, document: { issue: null }, investigate: { issue: null }, review: { issue: null } },
   }) };
   const plan = "docs/One plan.md";
   const slowSearch = Promise.withResolvers();
@@ -237,11 +237,18 @@ test("Markdown and task pickers in the run dialog", async t => {
       const trigger = await screen.findByRole('button', { name: `Edit defaults for this ${name}` });
       await user.click(trigger);
       const dialog = within(await screen.findByRole('dialog', { name: 'Delegate settings' }));
+      assert.ok(dialog.getByText('Document'));
       assert.equal(dialog.getByRole('tab', { selected: true }).textContent, `This ${name}`);
       return dialog;
     };
     openRunDialog(global.composer);
     await user.selectOptions(await screen.findByLabelText('Task'), 'file');
+    assert.ok(screen.getByText('Document', { selector: 'label, span, div' }));
+    await user.selectOptions(screen.getByLabelText('Kind'), 'document');
+    assert.equal(screen.queryByText('Implementer'), null);
+    assert.equal(screen.queryByText('Investigator'), null);
+    assert.ok(screen.getByLabelText('Independent review'));
+    await user.selectOptions(screen.getByLabelText('Kind'), 'auto');
     await user.type(screen.getByLabelText('File path'), 'notes.md');
     await user.type(screen.getByLabelText('Extra instructions'), 'check tests');
     await user.selectOptions(screen.getByLabelText('Divide into tasks'), 'off');
@@ -414,7 +421,7 @@ test("Markdown and task pickers in the run dialog", async t => {
       values: { ...DEFAULT_SETTINGS, tracker: savedTracker, trackerGuide },
       levels: { global: DEFAULT_SETTINGS, project: {}, thread: {} },
       profileIssues: { thread: {}, project: {} },
-      profiles: { implement: { issue: null }, investigate: { issue: null }, review: { issue: null } },
+      profiles: { document: { issue: null }, implement: { issue: null }, investigate: { issue: null }, review: { issue: null } },
     };
     assert.fail(method);
   };
@@ -722,7 +729,7 @@ test("Markdown and task pickers in the run dialog", async t => {
     if (loads === 3) await retry.promise;
     return {
       threadId: "t", environmentId: "e", values: { ...DEFAULT_SETTINGS, ...profile },
-      profiles: { implement: { issue: null }, investigate: { issue: null }, review: { issue: null } },
+      profiles: { document: { issue: null }, implement: { issue: null }, investigate: { issue: null }, review: { issue: null } },
     };
   };
   const count = sent.length;

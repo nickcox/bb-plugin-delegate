@@ -33,8 +33,14 @@ Three options apply only to the request. You can’t save them with `bb delegate
 | Option | If omitted | Values |
 | --- | --- | --- |
 | `task` | Request text, then agreed steps | `conversation`, file path, tracker ID, `next` or `next:<goal-id>` |
-| `kind` | Supervisor chooses | `implement` for a change or `investigate` for an answer |
+| `kind` | Supervisor chooses | `document` for documentation-only changes, `implement` for other changes or `investigate` for an answer |
 | `base` | Current branch in the target checkout | Branch to start worktrees from |
+
+The supervisor respects an explicit kind. With **Let the supervisor choose**, it chooses by what you want done, not the file extension. A code change with a guide update uses Implement. A request to explain the guide without changing it uses Investigate.
+
+`/delegate kind=document Update the setup guide to match the current installation commands.`
+
+Document uses its own model profile but counts as an implementation throughout this guide. It follows the same worktree, commit, review, fix and landing rules. The supervisor checks clarity, terminology, repetition and accuracy against the source. Checks can include links, anchors, formatting and a documentation build rather than unrelated code tests.
 
 If a fix depends on facts nobody has established yet, the supervisor can investigate first and include the findings in the implementation brief. Investigators are instructed to leave the project unchanged. This isn’t a read-only sandbox. The supervisor [checks for changes](#review-and-fixes), and a tracked investigation can still update the tracker. For a bug, the report should explain how to reproduce it, where the failing case differs from a working one and what evidence supports the proposed cause.
 
@@ -180,17 +186,18 @@ For each key, a one-run choice takes precedence over the thread setting, then th
 
 ### Automatic delegation
 
-With `off`, use `/delegate` or ask explicitly. `prefer` asks the agent to delegate investigation and implementation but allows quick reads and trivial edits of a line or two. `strict` tells it to delegate coding, investigation, bug reproduction and audits, and not to edit project files itself. It can still read files to plan, answer questions and review work.
+With `off`, use `/delegate` or ask explicitly. `prefer` asks the agent to delegate investigation and implementation but allows quick reads and trivial edits of a line or two. `strict` tells it to delegate coding, documentation changes, investigation, bug reproduction and audits, and not to edit project files itself. It can still read files to plan, answer questions and review work.
 
 The policy gives instructions only to top-level threads that aren’t forks. It doesn’t enforce permissions. Even under `strict`, you can explicitly ask the agent to do a particular task itself.
 
 ### Models and reasoning
 
-All nine profile keys default to empty. Each accepts a name of up to 120 characters or an empty value (`same` in the CLI).
+All profile keys default to empty. Each accepts a name of up to 120 characters or an empty value (`same` in the CLI).
 
 | Role | Provider | Model | Reasoning level |
 | --- | --- | --- | --- |
 | Implementer | `provider` | `model` | `reasoning` |
+| Document | `documentProvider` | `documentModel` | `documentReasoning` |
 | Investigator | `investigateProvider` | `investigateModel` | `investigateReasoning` |
 | Independent reviewer | `reviewProvider` | `reviewModel` | `reviewReasoning` |
 
@@ -234,19 +241,19 @@ To inspect a profile without starting work, use `settings --json` and repeat `--
 bb delegate settings --json --override provider=pi --override model="<model-id>" --override reasoning=high
 ```
 
-Only the nine [profile keys](#models-and-reasoning) are valid with `--override`. The supervisor applies other request settings separately. A partial override of an inherited profile keeps the supervisor’s remaining defaults. `same` clears one key. Clear all three to restore inheritance. For a one-run model known to have no selectable levels, include `--override reasoning=same` alongside its provider and model to clear any previous level. Use `investigateReasoning` or `reviewReasoning` for the other roles.
+Only the [profile keys](#models-and-reasoning) are valid with `--override`. The supervisor applies other request settings separately. A partial override of an inherited profile keeps the supervisor’s remaining defaults. `same` clears one key. Clear all three to restore inheritance. For a one-run model known to have no selectable levels, include `--override reasoning=same` alongside its provider and model to clear any previous level. Use `documentReasoning`, `investigateReasoning` or `reviewReasoning` for the other roles.
 
-`profiles.implement`, `profiles.investigate` and `profiles.review` show the effective `provider`, `model`, `reasoning`, `sameAsThread` and `issue` (`null` if there’s no warning). An inherited reasoning level is empty for a model known to have no choices. `values`, `levels` and `profileIssues` still describe saved settings. Even with `issue: null`, `spawn` still checks which reasoning levels the model supports.
+`profiles.implement`, `profiles.document`, `profiles.investigate` and `profiles.review` show the effective `provider`, `model`, `reasoning`, `sameAsThread` and `issue` (`null` if there’s no warning). An inherited reasoning level is empty for a model known to have no choices. `values`, `levels` and `profileIssues` still describe saved settings. Even with `issue: null`, `spawn` still checks which reasoning levels the model supports.
 
 ### Spawn a child
 
-The supervisor uses `bb delegate spawn` for `implement`, `investigate` and `review`. It always uses the calling thread as the parent, enables automatic notifications and uses that thread’s project unless you supply `--project`. Each call resolves the role profile from current settings and supervisor defaults. Don’t copy model arguments from saved settings or earlier commands.
+The supervisor uses `bb delegate spawn` for `implement`, `document`, `investigate` and `review`. It always uses the calling thread as the parent, enables automatic notifications and uses that thread’s project unless you supply `--project`. Each call resolves the role profile from current settings and supervisor defaults. Don’t copy model arguments from saved settings or earlier commands.
 
 Use another project only when explicitly requested or unambiguous. Resolve the exact ID and checkout with `bb project list --json` and ask if unclear. Add `--project <target-project-id>` to each spawn for that project, including review. This changes where the child works, not which supervisor’s settings, profiles or overrides apply. Never create an intermediate supervisor. If verification fails, stop rather than retrying without `--project`.
 
 Read the target checkout’s instructions and verify its branch and full base SHA before creating a worktree. Review the child’s changes in the target repository. Check the destination branch, SHA and remote there before landing. **View changes** works for direct children across projects when the ready worktree belongs to the child’s project.
 
-For a new worktree, supply both `--machine` and `--base-branch`. To reuse an environment, run `bb environment list --project <project-id> --host <machine-id> --status ready --json`. Match the project, machine and workspace path before passing `--environment <id>` instead. Ask if there’s no clear match. For `implement`, this must be a ready bb-managed Git worktree. Investigators and reviewers can also reuse ordinary checkouts. For example, independent review uses the implementer’s environment. Pass the brief as text, not a server path. These shell examples read local files named by `$brief` and `$review_brief`:
+For a new worktree, supply both `--machine` and `--base-branch`. To reuse an environment, run `bb environment list --project <project-id> --host <machine-id> --status ready --json`. Match the project, machine and workspace path before passing `--environment <id>` instead. Ask if there’s no clear match. For `implement` and `document`, this must be a ready bb-managed Git worktree. Investigators and reviewers can also reuse ordinary checkouts. For example, independent review uses the implementer’s environment. Pass the brief as text, not a server path. These shell examples read local files named by `$brief` and `$review_brief`:
 
 ```sh
 bb delegate spawn --role implement --machine "<machine-id>" --base-branch "<base-ref>" \

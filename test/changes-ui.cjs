@@ -72,6 +72,9 @@ test("the report opens the supervisor panel and passes each text patch to bb", a
   const view = target.parentElement.lastElementChild;
   await act(async () => view.click());
   assert.equal(opened.title, "Changes: Target changes");
+  title = "Document: Setup guide";
+  await act(async () => view.click());
+  assert.equal(opened.title, "Changes: Setup guide");
   parentThreadId = "thr_other";
   await act(async () => view.click());
   assert.equal(opened.title, "Delegate changes");

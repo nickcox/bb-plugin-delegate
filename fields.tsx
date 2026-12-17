@@ -46,7 +46,7 @@ const DELEGATION_LABELS: Record<DelegateSettings["delegation"], string> = {
 const REVIEW_LABELS: Record<DelegateSettings["review"], string> = {
   auto: "When a change is risky",
   supervisor: "Never",
-  independent: "Every implementation",
+  independent: "Every change",
 };
 
 const SPLIT_LABELS: Record<DelegateSettings["split"], string> = {
@@ -377,6 +377,7 @@ function ProfilePicker({
 
 const PROFILE_LABELS: Record<ProfileRole, string> = {
   implement: "Implementer",
+  document: "Document",
   investigate: "Investigator",
   review: "Reviewer",
 };
@@ -386,7 +387,7 @@ export const profileKeys = (role: ProfileRole): SettingKey[] =>
 
 const SETTINGS_SECTIONS = [
   { title: "Delegation", fields: ["delegation"] },
-  { title: "Models", fields: ["implement", "investigate", "reviewer"] },
+  { title: "Models", fields: ["implement", "document", "investigate", "reviewer"] },
   { title: "Review and results", fields: ["review", "passes", "land"] },
   { title: "Planning and tasks", fields: ["split", "parallel", "tracker", "trackerUpdates", "trackerGuide"] },
 ] as const;
@@ -397,9 +398,10 @@ const MORE_FIELDS = ["passes", "parallel", "trackerUpdates", "trackerGuide"] as 
 const FIELD_DESCRIPTIONS: Record<SettingsField, string> = {
   delegation: "When the agent should delegate work instead of doing it itself.",
   implement: "Provider, model and reasoning level for implementation tasks.",
+  document: "Provider, model and reasoning level for documentation-only changes.",
   investigate: "Provider, model and reasoning level for investigation tasks.",
   reviewer: "Provider, model and reasoning level for independent reviews.",
-  review: "When a separate reviewer checks implementation work.",
+  review: "When a separate reviewer checks changes.",
   passes: "How many fix or follow-up rounds the supervisor allows per task before asking you.",
   land: "Whether to leave the branch, fast-forward the base branch or open a pull request.",
   split: "Whether the supervisor can divide work into separate tasks.",
@@ -447,7 +449,7 @@ export function SettingsFields({
   );
   const description = (field: SettingsField) =>
     runFields === undefined ? FIELD_DESCRIPTIONS[field] : undefined;
-  const passesLabel = runFields && !runFields.includes("implement") ? "Most follow-ups" : "Most fix passes";
+  const passesLabel = runFields && !runFields.includes("land") ? "Most follow-ups" : "Most fix passes";
   const landLabel = runFields === undefined ? "What to do with accepted work" : "Accepted work";
   const profileField = (role: ProfileRole) => (
     <div>
@@ -484,6 +486,7 @@ export function SettingsFields({
       </Field>
     ),
     implement: profileField("implement"),
+    document: profileField("document"),
     investigate: profileField("investigate"),
     reviewer: profileField("review"),
     review: (

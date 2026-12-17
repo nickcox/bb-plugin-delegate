@@ -14,9 +14,11 @@ import {
 
 export function runFields(kind: TaskKind, review: DelegateSettings["review"], source?: TaskSource) {
   return [
-    ...(kind === "investigate" ? [] : ["implement", "review", "land"] as const),
+    ...(kind === "auto" || kind === "implement" ? ["implement"] as const : []),
+    ...(kind === "auto" || kind === "document" ? ["document"] as const : []),
+    ...(kind === "investigate" ? [] : ["review", "land"] as const),
     ...(kind === "investigate" || review === "supervisor" ? [] : ["reviewer"] as const),
-    ...(kind === "implement" ? [] : ["investigate"] as const),
+    ...(kind === "auto" || kind === "investigate" ? ["investigate"] as const : []),
     "passes", "split", "parallel",
     ...(source === "task" ? ["tracker"] as const : []),
   ] as const;
@@ -26,7 +28,7 @@ export function runArguments(saved: DelegateSettings, run: Overrides, kind: Task
   selectedTracker?: "bb-tasks" | "taskmd") {
   const fields = runFields(kind, run.review ?? saved.review, source);
   const keys = fields.flatMap((field) => {
-    if (field === "implement" || field === "investigate" || field === "reviewer") {
+    if (field === "implement" || field === "document" || field === "investigate" || field === "reviewer") {
       return Object.values(PROFILE_KEYS[field === "reviewer" ? "review" : field]);
     }
     return [field];

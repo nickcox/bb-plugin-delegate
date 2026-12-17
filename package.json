@@ -25,7 +25,7 @@
   },
   "bb": {
     "name": "Delegate",
-    "description": "Hand off a coding task for a supervised investigation or a reviewed code change on a separate Git branch.",
+    "description": "Delegate an investigation or a reviewed code or documentation change on a separate Git branch.",
     "branding": {
       "icon": "./icons/delegate.svg",
       "experimental_icons": {
@@ -74,7 +74,7 @@
     "tailwind-merge": "^3.7.0",
     "vaul": "^1.1.2"
   },
-  "description": "Hand off a coding task for a supervised investigation or a reviewed code change on a separate Git branch.",
+  "description": "Delegate an investigation or a reviewed code or documentation change on a separate Git branch.",
   "private": true,
   "license": "MIT",
   "scripts": {

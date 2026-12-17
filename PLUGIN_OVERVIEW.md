@@ -10,6 +10,8 @@ Investigators report their findings. They’re instructed not to edit the projec
 
 To make a change, ask for it with `/delegate kind=implement`. The implementer commits in a separate Git worktree. The supervisor reviews the diff and runs checks. By default, you get a reviewed branch, not a merge.
 
+For documentation-only changes, use `/delegate kind=document` or let the supervisor choose it automatically. Document has its own model settings and follows the same worktree and review process as Implement. Use Implement for changes to both code and documentation.
+
 Choose a model for each role or use the supervisor’s model. Risky changes get an independent review by default. You can require one for every change. Use `/catch-up` to recap progress and answer outstanding questions.
 
 ## Requirements and permissions

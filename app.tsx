@@ -61,7 +61,7 @@ export default definePluginApp((app) => {
         id: "delegate",
         label: "Delegate…",
         icon: ICON,
-        description: "Hand the task to an implementer and supervise it",
+        description: "Supervise a code change, documentation update or investigation",
         disabled: (composer) => targetForComposer(composer) === null,
         run: ({ composer }) => openRunDialog(composer),
       },
