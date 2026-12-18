@@ -1,3 +1,5 @@
 /.local/
 /results/
 __pycache__/
+.pi-*/
+.run-*/

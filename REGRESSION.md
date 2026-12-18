@@ -12,7 +12,7 @@ Use a clean worktree with locked dependencies. Do not install or reload the plug
 
 ## Local skill evaluations
 
-See [eval/README.md](eval/README.md) for the separate Coder Eval setup, offline controls and opt-in subscription runs. These checks use synthetic Git worktrees and recorded CLI calls. They do not replace the manual checks below.
+See [eval/README.md](eval/README.md) for Pi SDK setup, offline smoke checks and opt-in subscription runs. These checks use synthetic Git worktrees and mock CLI calls. They do not replace the manual checks below.
 
 ## Check composer availability
 

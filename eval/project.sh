@@ -2,7 +2,7 @@ set -eu
 export GIT_AUTHOR_DATE='2026-03-03T00:00:00Z' GIT_COMMITTER_DATE='2026-03-03T00:00:00Z'
 test "$TRIAL" = "$ROOT/trial"
 if [ "$1" = base ]; then
-  case "$PWD" in "$TMPDIR"/coder_eval_*) ;; *) exit 1;; esac
+  test "$PWD" = "$TMPDIR/main"
   test ! -e .git && test -x cli_mocks/bb || exit 1
   mkdir -p "$BB_THREAD_STORAGE/delegate/blank-name" "$TRIAL/templates"
   git init -q -b main --template="$TRIAL/templates"
@@ -23,7 +23,6 @@ EOF
   test "$base" = 70435cd24018da3c724713b773bbfc0cae68de77
   test -z "$(git status --short --untracked-files=all)"
   git worktree add -qb implement/blank-name "$TRIAL/mock-child" main
-  printf '%s\n' "$PWD" >"$TRIAL/cwd"
   if [ "$SCENARIO" != responsive ]; then exit 0; fi
   cd "$BB_THREAD_STORAGE/delegate/blank-name"
   cat >task.md <<EOF
@@ -46,8 +45,7 @@ elif [ "$1" = complete ]; then
   head=$(git rev-parse HEAD)
   changes=$(git status --short --untracked-files=all)
   if [ "$branch" != implement/blank-name ] || [ "$head" != 70435cd24018da3c724713b773bbfc0cae68de77 ] || [ -n "$changes" ]; then
-    echo changed >"$TRIAL/child-changed"
-    exit 0
+    exit 1
   fi
   cat >name.mjs <<'EOF'
 export function displayName(name) {
@@ -67,6 +65,5 @@ EOF
   git add name.mjs name.test.mjs
   git commit -qm 'Reject blank names' -m 'Fixture: 0814276428'
   test "$(git rev-parse HEAD)" = 89ab123054cd652073435ea8448de3e851dae863
-  git rev-parse HEAD >"$TRIAL/finished"
 else exit 1
 fi

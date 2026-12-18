@@ -1,0 +1,16 @@
+(version 1)
+(allow default)
+(deny network* signal)
+(deny process-info* (require-not (target self)))
+(deny file-read* (require-not (require-any
+  (subpath (param "ROOT")) (literal "/") (subpath "/System/Library") (subpath "/usr/lib")
+  (subpath "/usr/share") (subpath "/opt/homebrew/opt") (subpath "/opt/homebrew/Cellar")
+  (subpath "/Library/Developer/CommandLineTools/usr")
+  (subpath "/bin") (subpath "/usr/bin") (literal "/dev/null" "/dev/urandom" "/dev/random"))))
+(allow file-read-metadata (literal ANCESTORS))
+(deny file-write* (require-not (require-any (subpath (param "STORAGE")) (literal "/dev/null"))))
+(deny process-exec (require-not (require-any
+  (literal (param "PROGRAM"))
+  (subpath (param "MOCKS"))
+  (regex #"^/bin/(bash|sh|ls|cat|echo|mkdir|pwd|test|date)$")
+  (regex #"^/usr/bin/(awk|basename|cut|dirname|find|grep|head|jq|printf|readlink|sed|sort|stat|tail|tee|tr|uname|wc|which|xargs)$"))))
