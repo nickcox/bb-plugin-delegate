@@ -63,7 +63,7 @@ In each `task.md`, keep the task, source or tracker ID, acceptance criteria and 
 
 - **Children:** role, thread ID, environment ID (or pending), branch and path where applicable.
 - **Progress:** state, pass count and limit, checks, review outcomes, reviewed SHA for implementations, outstanding action or failure.
-- **Landing:** mode, starting branch and SHA, intended destination branch and SHA, accepted SHA, actual result (including PR URL or landed SHA). Use `not applicable` for investigations.
+- **Landing:** mode, original starting branch and SHA, current task base or prerequisite SHA, intended destination branch and SHA, effective history policy, any pending rewrite request, final accepted SHA, actual result (including PR URL or landed SHA). Use `not applicable` for investigations.
 - `## Waiting on the user` only for unresolved decisions (step 6).
 
 After interruption, reconcile these records with thread history as in [catch-up](../catch-up/SKILL.md#check-what-happened), Git and any tracker or PR before resuming. Do not repeat a spawn, message, write or landing with an uncertain outcome. Respect a user stop.
@@ -236,11 +236,16 @@ Only for `ff` or `pr`, after reviews and before landing or starting dependent wo
 - `single`: combine this task’s changes into one commit.
 - `preserve`: leave commits unchanged.
 
-For new or rewritten commits, use meaningful messages describing the result. Before any rewrite, perform the landing checks below using the reviewed SHA. Verify the exact parent of the first task commit against the recorded base or prerequisite SHA. Have the implementer reorganise only this task’s unpublished commits in its clean worktree. Never rewrite destination, prerequisite, shared or unrelated history. Stop and ask if ownership, publication or the boundary is uncertain.
+Record the effective policy in `task.md`. Use meaningful, result-focused messages for new commits. If no rewrite is needed, require the reviewed SHA unchanged. Only for a rewrite:
 
-Recheck the repository, clean worktree and source branch. Require HEAD to equal the implementer’s reported rewritten SHA or, without a rewrite, the reviewed SHA. Verify the first task commit still has exactly the original parent and the final tree ID exactly matches the reviewed SHA’s tree ID. Stop on any unsafe or unexpected change. Record the verified full tip as the accepted SHA (the reviewed SHA if unchanged). Use only that SHA for landing and dependent work.
+1. Perform the landing checks below against the reviewed SHA. Verify a linear range of only this task’s commits, with the current verified base or prerequisite SHA as the first commit’s sole parent. Never include merges, destination changes or prerequisite commits.
+2. Check other local refs and current remote refs (`git ls-remote` for each relevant remote, including the intended PR source branch on the push remote). Test whether any task commit is reachable from those tips (`git merge-base --is-ancestor <commit> <tip>`), not just cached tracking refs. Stop before rewriting if published, shared or uncertain, including unavailable refs or ancestry.
+3. Before sending, record the pending request, boundary SHA and reviewed SHA in `task.md`. Ask the implementer to verify those SHAs and a clean worktree, rewrite only that unpublished range to match the policy without changing content, and report the commits and full new SHA. This limited exception to separate fixes is not a fix pass.
+4. Recheck the repository, clean worktree and source branch. Require HEAD at the reported SHA, a linear range of only task commits starting at the same sole parent and a tree ID identical to the reviewed SHA’s. Inspect the resulting commits and messages against the policy (`single` requires exactly one task commit).
 
-For `ff` and `pr`, immediately before acting, verify the repository, clean worktree, source branch tip at the accepted SHA and intended destination branch at its recorded SHA (check the remote for a PR). If either tip changed, stop landing. Resolve unexpected changes with the user. For an expected base advance, have the implementer update the branch if needed, then rerun checks and required reviews against the new base and repeat the history and acceptance steps. Never force-push.
+Stop on unsafe or unexpected changes. Record the verified full tip as accepted, clear any pending request and use only that SHA for landing and dependent work.
+
+For `ff` and `pr`, immediately before acting, verify the repository, clean worktree, source branch tip at the accepted SHA and intended destination branch at its recorded SHA (check the remote for a PR). If either tip changed, stop landing. Resolve unexpected changes with the user. For an expected base advance, have the implementer update the branch if needed, then rerun checks and required reviews against the new base. Retain the original start separately. Record the updated destination SHA, applicable task base or prerequisite SHA and reviewed tip, clear any superseded acceptance and repeat the history and acceptance steps. Never force-push.
 
 - `land=ff`: in a clean checkout of the verified destination, run `git merge --ff-only <accepted-sha>`, not a branch name. Confirm the destination now points to that SHA.
 - `land=pr`: push only `git push <remote> <accepted-sha>:refs/heads/<source>`. Recheck both remote tips against the recorded SHAs and stop on any mismatch before `gh pr create --base <destination> --head <source>` in the intended repository. Verify the PR base, head SHA and URL; report any mismatch immediately. Opening a PR is not landing it.
@@ -251,7 +256,7 @@ Do not archive accepted implementation threads unless the work has landed. Archi
 
 Finish with a short report for each task: the child thread as `@thread:<id>` (except in the review row below), the kind, and then:
 
-- for an implementation: the branch, the commits, the checks you ran and their results, how many fix passes it took, whether an independent review ran and what came of it, and anything the user should look at
+- for an implementation: the branch, the commits, both reviewed and accepted SHAs if different, any history policy conflicts, the checks you ran and their results, how many fix passes it took, whether an independent review ran and what came of it, and anything the user should look at
 - for an investigation: the answers, the evidence they rest on, the recommendation, what remains unknown, and the path to `report.md`
 
 Only for a successful implementation with `land=none` that passed all required reviews, put this directive once directly below that task’s heading, before the summary, on its own line without backticks in the supervisor’s chat report. It shows the child link, short reviewed SHA and **View changes**. Don’t repeat the link or reviewed SHA in the chat report. Describe the final commit and list any earlier commits as usual. Keep the child link and all commit IDs in tracker updates. Replace the placeholders with the implementer’s thread ID, the original worktree starting SHA and the final reviewed HEAD (both full lowercase SHAs). Never put it in tracker updates, investigations, blocked reports or `ff` or `pr` reports.
