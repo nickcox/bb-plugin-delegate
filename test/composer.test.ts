@@ -5,6 +5,17 @@ import { defaultSource, runArguments, runFields, sendDelegate } from "../compose
 import { latestResult } from "../latest-result.ts";
 import { DEFAULT_SETTINGS } from "../settings.ts";
 
+test("only forward commit history for runs that can land work", () => {
+  const saved = { ...DEFAULT_SETTINGS, land: "ff" as const };
+  const run = { commitHistory: "group" as const };
+  assert.equal(runArguments(saved, run, "implement"), "commitHistory=group");
+  assert.equal(runArguments(saved, run, "investigate"), "");
+  assert.equal(runArguments(saved, { ...run, land: "none" }, "auto"), "land=none");
+  assert.equal(runArguments(DEFAULT_SETTINGS, run, "implement"), "");
+  assert.equal(runArguments(DEFAULT_SETTINGS, { ...run, land: "pr" }, "document"), "land=pr commitHistory=group");
+  assert.equal(runArguments({ ...saved, ...run }, run, "auto"), "");
+});
+
 const request = {
   source: "composer", kind: "auto", reference: "", instructions: "Check tests", settingsText: "",
 } as const;

@@ -216,7 +216,7 @@ test("Markdown and task pickers in the run dialog", async t => {
     const { within } = require('@testing-library/dom');
     const original = global.rpc.call;
     const draft = global.composer.draft;
-    const project = {}, thread = { review: 'supervisor' };
+    const project = { land: 'ff' }, thread = { review: 'supervisor', land: 'none' };
     const delayed = Promise.withResolvers();
     const writes = [];
     const reads = [];
@@ -250,6 +250,14 @@ test("Markdown and task pickers in the run dialog", async t => {
     assert.ok(documentProfile());
     assert.equal(screen.queryByText('Implementer'), null);
     assert.equal(screen.queryByText('Investigator'), null);
+    assert.equal(screen.queryByLabelText('Commit history'), null);
+    await user.selectOptions(screen.getByLabelText('Accepted work'), 'pr');
+    await user.selectOptions(screen.getByLabelText('Commit history'), 'group');
+    await chooseKind('investigate');
+    assert.equal(screen.queryByLabelText('Commit history'), null);
+    await chooseKind('document');
+    await user.selectOptions(screen.getByLabelText('Accepted work'), 'none');
+    assert.equal(screen.queryByLabelText('Commit history'), null);
     assert.equal(screen.queryByText('Reviewer'), null);
     for (const kind of ['implement', 'investigate']) {
       await chooseKind(kind);
@@ -266,6 +274,7 @@ test("Markdown and task pickers in the run dialog", async t => {
     };
     checkDescription('Changes apply to this run only. Edit thread or project defaults.', ['thread', 'project']);
     let dialog = await edit('project');
+    assert.equal(dialog.getByLabelText('Commit history').value, 'repo');
     await user.selectOptions(dialog.getByLabelText('Independent review'), 'independent');
     await user.keyboard('{Escape}');
     await waitFor(() => assert.equal(document.activeElement.textContent, 'project'));
@@ -285,6 +294,7 @@ test("Markdown and task pickers in the run dialog", async t => {
     await waitFor(() => assert.ok(!screen.queryByText('Saving settings…')));
     assert.equal(screen.getByLabelText('Independent review').value, 'supervisor');
     dialog = await edit('thread');
+    assert.equal(dialog.queryByLabelText('Commit history'), null);
     await user.selectOptions(dialog.getByLabelText('Independent review'), 'auto');
     await user.click(dialog.getByRole('button', { name: 'Close' }));
     assert.equal(screen.getByLabelText('Independent review').value, 'auto');

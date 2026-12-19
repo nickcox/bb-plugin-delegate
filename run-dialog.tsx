@@ -398,7 +398,7 @@ function DelegateForm({ dialog, composer, onClose }: {
             review: savedIssue("review"),
           }}
           composerSelection={composer.selection}
-          runFields={runFields(kind, run.review ?? settings.values.review, source)}
+          runFields={runFields(kind, run.review ?? settings.values.review, source, run.land ?? settings.values.land)}
           onChange={set => {
             if (set.tracker !== undefined) setSendError(null);
             setRun(current => ({ ...current, ...set }));

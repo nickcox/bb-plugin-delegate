@@ -227,9 +227,20 @@ For tracked work, add the reason to the tracker and follow the adapter's blocked
 
 For an accepted investigation, skip landing regardless of `land`. No accepted SHA is required. Go straight to reporting and any permitted tracker updates.
 
-For an accepted implementation, record the full reviewed SHA. For `land=none`, leave the branch and worktree unchanged.
+Keep review fixes in separate commits through all required reviews. Record the full reviewed SHA. For `land=none`, ignore `commitHistory`, record the reviewed SHA as accepted and leave the branch and worktree unchanged.
 
-For `ff` and `pr`, immediately before acting, verify the repository, clean worktree, source branch tip at the accepted SHA and intended destination branch at its recorded SHA (check the remote for a PR). If either tip changed, stop landing. Resolve unexpected changes with the user. For an expected base advance, have the implementer update the branch if needed, then rerun checks and required reviews against the new base and record the new SHAs. Never force-push.
+Only for `ff` or `pr`, after reviews and before landing or starting dependent work, apply `commitHistory`. Follow repository instructions including AGENTS.md over conflicting preferences, report conflicts and honour compatible conventions.
+
+- `repo` (default): follow repository guidance. Preserve commits if it says nothing about history.
+- `group`: fold corrections and review fixes into the changes they belong to. Keep independently understandable or revertible changes separate.
+- `single`: combine this task’s changes into one commit.
+- `preserve`: leave commits unchanged.
+
+For new or rewritten commits, use meaningful messages describing the result. Before any rewrite, perform the landing checks below using the reviewed SHA. Verify the exact parent of the first task commit against the recorded base or prerequisite SHA. Have the implementer reorganise only this task’s unpublished commits in its clean worktree. Never rewrite destination, prerequisite, shared or unrelated history. Stop and ask if ownership, publication or the boundary is uncertain.
+
+Recheck the repository, clean worktree and source branch. Require HEAD to equal the implementer’s reported rewritten SHA or, without a rewrite, the reviewed SHA. Verify the first task commit still has exactly the original parent and the final tree ID exactly matches the reviewed SHA’s tree ID. Stop on any unsafe or unexpected change. Record the verified full tip as the accepted SHA (the reviewed SHA if unchanged). Use only that SHA for landing and dependent work.
+
+For `ff` and `pr`, immediately before acting, verify the repository, clean worktree, source branch tip at the accepted SHA and intended destination branch at its recorded SHA (check the remote for a PR). If either tip changed, stop landing. Resolve unexpected changes with the user. For an expected base advance, have the implementer update the branch if needed, then rerun checks and required reviews against the new base and repeat the history and acceptance steps. Never force-push.
 
 - `land=ff`: in a clean checkout of the verified destination, run `git merge --ff-only <accepted-sha>`, not a branch name. Confirm the destination now points to that SHA.
 - `land=pr`: push only `git push <remote> <accepted-sha>:refs/heads/<source>`. Recheck both remote tips against the recorded SHAs and stop on any mismatch before `gh pr create --base <destination> --head <source>` in the intended repository. Verify the PR base, head SHA and URL; report any mismatch immediately. Opening a PR is not landing it.

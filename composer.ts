@@ -12,11 +12,13 @@ import {
   type TaskSource,
 } from "./settings.ts";
 
-export function runFields(kind: TaskKind, review: DelegateSettings["review"], source?: TaskSource) {
+export function runFields(kind: TaskKind, review: DelegateSettings["review"], source?: TaskSource,
+  land: DelegateSettings["land"] = "none") {
   return [
     ...(kind === "auto" || kind === "implement" ? ["implement"] as const : []),
     ...(kind === "auto" || kind === "document" ? ["document"] as const : []),
     ...(kind === "investigate" ? [] : ["review", "land"] as const),
+    ...(kind === "investigate" || land === "none" ? [] : ["commitHistory"] as const),
     ...(kind === "investigate" || review === "supervisor" ? [] : ["reviewer"] as const),
     ...(kind === "auto" || kind === "investigate" ? ["investigate"] as const : []),
     "passes", "split", "parallel",
@@ -26,7 +28,7 @@ export function runFields(kind: TaskKind, review: DelegateSettings["review"], so
 
 export function runArguments(saved: DelegateSettings, run: Overrides, kind: TaskKind, source?: TaskSource,
   selectedTracker?: "bb-tasks" | "taskmd") {
-  const fields = runFields(kind, run.review ?? saved.review, source);
+  const fields = runFields(kind, run.review ?? saved.review, source, run.land ?? saved.land);
   const keys = fields.flatMap((field) => {
     if (field === "implement" || field === "document" || field === "investigate" || field === "reviewer") {
       return Object.values(PROFILE_KEYS[field === "reviewer" ? "review" : field]);

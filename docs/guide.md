@@ -151,6 +151,17 @@ The supervisor sends a notification and explains what it tried and what it needs
 | `land=ff` | Fast-forward the destination to the exact accepted commit in a clean checkout. No merge commit. |
 | `land=pr` | Push the accepted commit to the source branch and open a pull request with `gh`. You need remote access and an authenticated GitHub CLI. The PR stays open for review. |
 
+For fast-forwards and PRs, **Commit history** appears below the accepted work setting. Review fixes stay separate until reviews finish. Leave on branch keeps the reviewed history unchanged.
+
+| Commit history | What happens after review |
+| --- | --- |
+| Repository default (`repo`) | Follow repository guidance. Keep commits if there is no guidance. |
+| Group related changes (`group`) | Fold corrections into the changes they fix. Keep changes separate if they can be understood or reverted independently. |
+| One commit per task (`single`) | Combine the task’s changes into one commit. |
+| Preserve commits (`preserve`) | Keep the reviewed commits. |
+
+Repository instructions including AGENTS.md take precedence. The supervisor reports conflicts. Only unpublished commits from this task may change. New messages describe the result. The supervisor verifies the same parent and identical reviewed tree before using the final accepted SHA for landing or dependent work.
+
 Before a fast-forward or PR, the supervisor checks the repository, clean worktree, reviewed commit and recorded destination commit, including the remote destination for a PR. If either branch has moved, landing stops. Unexpected changes need your decision. If the base advanced as expected, the implementer updates the branch as needed and the supervisor repeats checks and required reviews. It never force-pushes.
 
 Fast-forwards run one at a time. Independent PRs target the agreed base. A stacked PR needs the prerequisite branch on the remote at the accepted commit. The supervisor verifies the remote tips before opening a PR and checks its base, head commit and URL afterwards.
@@ -182,6 +193,7 @@ For each key, a one-run choice takes precedence over the thread setting, then th
 | `split` | `auto` | `auto`, `off` |
 | `review` | `auto` | `auto`, `supervisor`, `independent` |
 | `land` | `none` | `none`, `ff`, `pr` |
+| `commitHistory` | `repo` | `repo`, `group`, `single`, `preserve` (only for `ff` or `pr`) |
 | `tracker` | `auto` | `auto`, `none`, `bb-tasks`, `taskmd`, `custom` |
 | `trackerUpdates` | `auto` | `auto`, `on`, `off` |
 | `trackerGuide` | Empty | Single-line path for a custom adapter, or empty |

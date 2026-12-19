@@ -4,6 +4,8 @@ Only when the user asks for a saved change (for example, “use Claude for this 
 
 The CLI checks provider IDs and warns if a profile is incomplete or the model does not match the provider. The user can also edit all three values together in the Delegate settings form. `delegation` (`off`, `prefer`, `strict`) controls when to delegate, not how.
 
+`commitHistory` is a supervisor setting for `land=ff` or `land=pr` only. Use `repo` (default), `group`, `single` or `preserve`. For example, `/delegate land=pr commitHistory=group` groups related changes for one run. Never pass it to `spawn --override`.
+
 ## One-run example
 
 For “delegate an investigation for me using Opus 5.5”, pass only the requested provider and model for that investigation. Do not save them.

@@ -14,6 +14,21 @@ import {
   summariseSettings,
 } from "../settings.ts";
 
+test("commit history validates CLI and stored values and inherits across levels", () => {
+  assert.equal(DEFAULT_SETTINGS.commitHistory, "repo");
+  for (const value of ["repo", "group", "single", "preserve"]) {
+    assert.ok(parseSettingValue("commitHistory", value).ok);
+  }
+  assert.equal(parseSettingValue("commitHistory", "merge").ok, false);
+  assert.deepEqual(readOverrides({ commitHistory: "merge" }), {});
+  const global = { ...DEFAULT_SETTINGS, commitHistory: "group" as const };
+  const project = { commitHistory: "single" as const };
+  const thread = { commitHistory: "preserve" as const };
+  assert.equal(resolveSettings({ global, project, thread }).values.commitHistory, "preserve");
+  assert.equal(resolveSettings({ global, project, thread: {} }).values.commitHistory, "single");
+  assert.equal(resolveSettings({ global, project: {}, thread: {} }).values.commitHistory, "group");
+});
+
 /** Values like a user's own, with every profile chosen. */
 const CONFIGURED = {
   ...DEFAULT_SETTINGS,

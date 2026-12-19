@@ -8,6 +8,7 @@ import {
 } from "@get-bb/plugin-sdk/app";
 import type { SettingsView, rpcContract } from "./server.ts";
 import {
+  COMMIT_HISTORY_VALUES,
   LAND_VALUES,
   MAX_PARALLEL,
   MAX_PASSES,
@@ -388,7 +389,7 @@ export const profileKeys = (role: ProfileRole): SettingKey[] =>
 const SETTINGS_SECTIONS = [
   { title: "Delegation", fields: ["delegation"] },
   { title: "Models", fields: ["implement", "document", "investigate", "reviewer"] },
-  { title: "Review and results", fields: ["review", "passes", "land"] },
+  { title: "Review and results", fields: ["review", "passes", "land", "commitHistory"] },
   { title: "Planning and tasks", fields: ["split", "parallel", "tracker", "trackerUpdates", "trackerGuide"] },
 ] as const;
 
@@ -404,6 +405,7 @@ const FIELD_DESCRIPTIONS: Record<SettingsField, string> = {
   review: "When a separate reviewer checks changes.",
   passes: "How many fix or follow-up rounds the supervisor allows per task before asking you.",
   land: "Whether to leave the branch, fast-forward the base branch or open a pull request.",
+  commitHistory: "How to organise task commits after review. Repository instructions take precedence.",
   split: "Whether the supervisor can divide work into separate tasks.",
   parallel: "How many child threads can run at once, including reviewers.",
   tracker: "Which task tracker the supervisor uses.",
@@ -438,6 +440,7 @@ export function SettingsFields({
 }) {
   const isVisible = (field: SettingsField) => {
     if (runFields !== undefined && !runFields.includes(field)) return false;
+    if (field === "commitHistory") return values.land !== "none";
     if (field === "reviewer") return values.review !== "supervisor";
     if (field === "trackerUpdates") return values.tracker !== "none";
     if (field === "trackerGuide") return values.tracker === "custom";
@@ -523,6 +526,23 @@ export function SettingsFields({
           onChange={(land) => onChange({ land })}
         />
         {extra?.(["land"])}
+      </Field>
+    ),
+    commitHistory: (
+      <Field label="Commit history" description={description("commitHistory")}>
+        <Select
+          label="Commit history"
+          value={values.commitHistory}
+          options={COMMIT_HISTORY_VALUES}
+          labels={{
+            repo: "Repository default",
+            group: "Group related changes",
+            single: "One commit per task",
+            preserve: "Preserve commits",
+          }}
+          onChange={(commitHistory) => onChange({ commitHistory })}
+        />
+        {extra?.(["commitHistory"])}
       </Field>
     ),
     split: (

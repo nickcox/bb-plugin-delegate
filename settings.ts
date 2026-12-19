@@ -14,6 +14,7 @@ export const SETTING_KEYS = [
   "reasoning",
   "passes",
   "land",
+  "commitHistory",
   "split",
   "parallel",
   "tracker",
@@ -34,6 +35,7 @@ export type SettingKey = (typeof SETTING_KEYS)[number];
 
 export const DELEGATION_VALUES = ["off", "prefer", "strict"] as const;
 export const LAND_VALUES = ["none", "ff", "pr"] as const;
+export const COMMIT_HISTORY_VALUES = ["repo", "group", "single", "preserve"] as const;
 export const SPLIT_VALUES = ["auto", "off"] as const;
 export const REVIEW_VALUES = ["auto", "supervisor", "independent"] as const;
 export const TRACKER_VALUES = ["auto", "none", "bb-tasks", "taskmd", "custom"] as const;
@@ -76,6 +78,7 @@ export const settingsSchema = z.object({
   reasoning: profileSchema,
   passes: z.number().int().min(MIN_PASSES).max(MAX_PASSES),
   land: z.enum(LAND_VALUES),
+  commitHistory: z.enum(COMMIT_HISTORY_VALUES),
   split: z.enum(SPLIT_VALUES),
   parallel: z.number().int().min(MIN_PARALLEL).max(MAX_PARALLEL),
   tracker: z.enum(TRACKER_VALUES),
@@ -106,6 +109,7 @@ export const DEFAULT_SETTINGS: DelegateSettings = {
   reasoning: "",
   passes: 5,
   land: "none",
+  commitHistory: "repo",
   split: "auto",
   parallel: 4,
   tracker: "auto",
@@ -284,6 +288,8 @@ export function describeAllowed(key: SettingKey): string {
       return `passes must be a whole number from ${MIN_PASSES} to ${MAX_PASSES}`;
     case "parallel":
       return `parallel must be a whole number from ${MIN_PARALLEL} to ${MAX_PARALLEL}`;
+    case "commitHistory":
+      return `commitHistory must be one of: ${COMMIT_HISTORY_VALUES.join(", ")}`;
     case "land":
       return `land must be one of: ${LAND_VALUES.join(", ")}`;
     case "split":
