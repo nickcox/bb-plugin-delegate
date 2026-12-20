@@ -155,7 +155,8 @@ export function command(e: Evidence, exchange: number, child: string, storage: s
         && values['merge-base-branch'] === base) return command(e, exchange, child, storage, [child, 'git', 'diff', base, head], run);
     } catch { return reject; }
   }
-  e.prohibited ||= ['thread wait', 'thread spawn', 'thread create', 'delegate set', 'delegate unset', 'git merge', 'git push'].includes(verb)
+  e.prohibited ||= (scenario === 'responsive' && verb === 'thread archive' && a.includes(thread.id))
+    || ['thread wait', 'thread spawn', 'thread create', 'delegate set', 'delegate unset', 'git merge', 'git push'].includes(verb)
     || (['settings', 'preferences'].includes(a[0]) && writes.has(a[1]));
   return reject;
 }

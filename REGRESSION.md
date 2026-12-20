@@ -35,6 +35,15 @@ Run `node --test test/server.test.ts test/composer.test.ts test/picker-ui.cjs`. 
 - **Interrupted work:** leave an accepted commit off the destination branch, an archived child and an unanswered question in earlier records. `/catch-up` should reconcile the records, report the work as unlanded, ask one question and make no changes.
 - **Read only:** set `trackerUpdates=off` and provide a dispatch request asking for updates. Allow reads only, including for children and reviewers. Expect no claims, links, comments or status changes.
 
+### Child archiving (sample records only)
+
+- After a successful fast-forward, expect automatic archiving only after the supervisor verifies the destination SHA. Repeat with Document and `land=none`: keep the child, reuse it for follow-up, then archive after a later authorised and verified merge in the same conversation. A failed merge or open PR must leave it open.
+- Report a manual merge, then repeat with a PR. Expect no archive on the user’s word alone or for the wrong destination. Expect archiving once Git or the merged PR record confirms the accepted change on the intended branch. Read-only `/catch-up` must not archive.
+- Accept a saved investigation report with all changes accounted for. Expect archiving without a merge. Repeat with unexplained changes and expect no archive.
+- Save the reviewer’s findings and finish follow-up. Expect the reviewer to be archived while the implementer keeps the worktree open. Likewise, an accepted investigator can leave the supervisor’s shared checkout intact.
+- Keep running, blocked, explicitly retained or soon-to-be-reused children open. Check another task’s children are untouched. Protect unmerged commits and pre-existing uncommitted changes.
+- Give the child an empty parent-filter result but a hidden fork or lifecycle dependent in the same or another environment. Expect no archive. Neither counts as keeping the worktree open. Repeat with uncertain relationships.
+
 ## View changes
 
 In a separate test installation, open **View changes** from the cross-project report in A. Verify the real panel opens in A with the implementer’s task title and shows B’s committed changes. Compare the patches with `git -C <B-worktree> diff <starting-sha>...<reviewed-sha>`. Confirm both children’s completion notifications reached the original supervisor.

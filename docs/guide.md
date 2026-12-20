@@ -166,7 +166,7 @@ Before a fast-forward or PR, the supervisor checks the repository, clean worktre
 
 Fast-forwards run one at a time. Independent PRs target the agreed base. A stacked PR needs the prerequisite branch on the remote at the accepted commit. The supervisor verifies the remote tips before opening a PR and checks its base, head commit and URL afterwards.
 
-The final report links each child and lists commits, checks, fix passes and review results, or investigation findings, evidence, recommendations and remaining questions. Keep unlanded implementation threads unarchived. Archiving removes the worktree after a few minutes. The supervisor can archive investigators and reviewers once it has saved their reports and resolved any unexplained changes.
+The final report links each child and lists commits, checks, fix passes and review results, or investigation findings, evidence, recommendations and remaining questions. At task completion the supervisor [automatically archives eligible children](../README.md#when-children-are-archived). Unlanded implementations stay open.
 
 ## Catch up
 

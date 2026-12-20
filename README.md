@@ -60,7 +60,15 @@ For either kind, the implementer commits on a worktree branch. The supervisor re
 /delegate review=independent Fix the off-by-one error on the last page of search results. Test an exact multiple of the page size.
 ```
 
-By default, the commits stay on the branch. No merge, push or pull request. In a successful reviewed `land=none` implementation report, the row below each task heading links to the child thread and shows the short reviewed SHA. Choose **View changes** beside it to inspect the committed changes from the original base in the supervisor’s side panel. Opening it doesn’t approve or land anything. The panel reads the child worktree when it loads, not a saved copy. If HEAD has changed or a preview is unavailable, use the child thread link to follow up. Keep the implementation thread unarchived while you need its worktree. Run `/catch-up` in the supervisor thread for progress and outstanding decisions.
+By default, the commits stay on the branch. No merge, push or pull request. In a successful reviewed `land=none` implementation report, the row below each task heading links to the child thread and shows the short reviewed SHA. Choose **View changes** beside it to inspect the committed changes from the original base in the supervisor’s side panel. Opening it doesn’t approve or land anything. The panel reads the child worktree when it loads, not a saved copy. If HEAD has changed or a preview is unavailable, use the child thread link to follow up. Run `/catch-up` in the supervisor thread for progress and outstanding decisions.
+
+## When children are archived
+
+At task completion the supervisor automatically archives only that task’s recorded children. It saves and accepts investigation reports and accounts for any changes first. Reviewers stay open until their findings are saved and follow-up is complete.
+
+Implement and Document children stay open until the supervisor verifies the accepted change on the intended branch. If the supervisor merges later in the conversation or you tell it you merged the branch or PR, it checks Git or the PR record first. An unmerged `land=none` branch, a failed merge or an open PR doesn’t count. Read-only `/catch-up` never archives threads. Ask for follow-up before merging to reuse the child.
+
+Archiving the last live thread can remove its worktree. The supervisor keeps children open for ongoing or unresolved work, planned reuse, or if archiving could disrupt other threads or lose work. Ask it to keep a child open if you’ll need it later.
 
 ## Delegate from the composer
 
