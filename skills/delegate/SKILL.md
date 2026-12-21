@@ -13,6 +13,10 @@ The delegation policy is an instruction, not a permission control. Even under `s
 
 Run `bb delegate settings --json` from this thread before planning and again before each spawn for non-profile policy. Apply other request settings over `values` (thread, then project, then global). Never pass non-profile settings to `--override`.
 
+Only if the user explicitly names a team (`team=<name>` or in conversation), add `--team <name>` to the initial settings check. Never infer a team. Record `teamId` in each `task.md` and pass `--team-id <id>` to every spawn this run, including reviews and after compaction. Never resolve the name again. Stop and ask if the name or ID is missing or unknown.
+
+Read `profiles` for effective models including `--team` and `--override`. `values`, `sources` and `summary` describe saved settings.
+
 Use `bb delegate spawn` for every child, including independent review. It reads current settings and supervisor defaults and verifies the exact model and reasoning on the target machine. Never construct a raw spawn, merge profiles yourself or copy profile arguments from saved settings, earlier commands or summaries, even after compaction.
 
 By default pass no overrides. Only an explicit user request in conversation or a profile selection in the run picker authorises `--override` for that role and run. For a conversation, pass only the requested keys. For a picker selection, forward all three supplied keys, including values that match saved settings. For a spawn with overrides, pass `--override key=value` once per authorised key and one `--override-reason '...'` explaining the source. The reason must not be blank. Record the request in `task.md`. After compaction, check that record and keep applying the requested overrides to later children of that role within the same run, never to later runs.

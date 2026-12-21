@@ -20,4 +20,6 @@ You need bb 0.50 or later, a configured provider and a Git project with at least
 
 Tracker tasks are optional. By default, Delegate can update bb Tasks even during investigations, but only reads file-based trackers. It also supports custom adapters. For taskmd suggestions, install the native taskmd CLI on the workspace machine (macOS or Linux).
 
+Save sets of role models under **Manage teams** in Delegate settings and reuse them across projects or for a single run. Existing model settings aren’t migrated on upgrade.
+
 See the [user guide](https://github.com/nickcox/bb-plugin-delegate/blob/main/docs/guide.md) for settings and examples.

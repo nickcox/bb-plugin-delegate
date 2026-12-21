@@ -3,6 +3,11 @@ import { test, type TestContext } from "node:test";
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import { createFakePluginHost, makeThreadResponse } from "@get-bb/plugin-sdk/testing";
 import plugin from "../server.ts";
+import { DEFAULT_TEAMS, type Overrides } from "../settings.ts";
+
+function globalModels(profiles: Overrides) {
+  return { teams: { ...DEFAULT_TEAMS, items: [{ ...DEFAULT_TEAMS.items[0], profiles }] } };
+}
 
 const ctx = { threadId: "supervisor", projectId: "project" };
 const worktree = ["--machine", "remote", "--base-branch", "refs/heads/topic"];
@@ -98,10 +103,10 @@ test("each worktree spawn reads current settings at all levels and current threa
   });
   state.defaults.model = "sol";
   assert.equal((await start()).profile.model, "sol");
-  await kv.set("global", { provider: "pi", model: "astra", reasoning: "medium" });
+  await kv.set("global", globalModels({ provider: "pi", model: "astra", reasoning: "medium" }));
   assert.equal((await start()).profile.model, "astra");
-  await kv.set("project:project", { model: "sol" });
-  state.settings = { reasoning: "high" };
+  await kv.set("project:project", { profiles: { model: "sol" } });
+  state.settings = { profiles: { reasoning: "high" } };
   await start();
   assert.deepEqual(children.map(({ model, reasoningLevel }) => [model, reasoningLevel]), [
     ["astra", "high"], ["sol", "high"], ["astra", "medium"], ["sol", "high"],
@@ -110,7 +115,7 @@ test("each worktree spawn reads current settings at all levels and current threa
 
 test("Document inherits the supervisor and accepts only its own run overrides", async t => {
   const { spawn, run, kv } = await setup(t);
-  await kv.set("global", { provider: "pi", model: "sol", reasoning: "medium" });
+  await kv.set("global", globalModels({ provider: "pi", model: "sol", reasoning: "medium" }));
   assert.equal((await spawn("document", ...reuse)).profile.model, "astra");
   assert.equal((await spawn("document", ...reuse, "--override", "documentModel=sol", ...reason)).profile.model, "sol");
   assert.equal((await spawn("document", ...reuse)).profile.model, "astra");
@@ -122,13 +127,13 @@ test("Document inherits the supervisor and accepts only its own run overrides", 
 test("all roles use the target workspace and keep supervisor profiles and notifications", async t => {
   const { harness, kv, state, spawn, children, queries } = await setup(t);
   harness.inspection.sdk.stub("projects.list", () => [{ id: "target" }]);
-  await kv.set("project:project", {
+  await kv.set("project:project", { profiles: {
     provider: "pi", model: "sol", reasoning: "medium",
     documentProvider: "pi", documentModel: "sol", documentReasoning: "medium",
     investigateProvider: "pi", investigateModel: "sol", investigateReasoning: "medium",
     reviewProvider: "pi", reviewModel: "sol", reviewReasoning: "medium",
-  });
-  await kv.set("project:target", { model: "missing" });
+  } });
+  await kv.set("project:target", { profiles: { model: "missing" } });
   state.environment.projectId = "target";
   for (const role of ["implement", "document", "investigate", "review"]) {
     for (const destination of [worktree, reuse]) {
@@ -237,7 +242,7 @@ test("an explicit Opus investigation uses the existing environment for discovery
 
 test("review reuses the implementation environment and omits only confirmed absent levels", async (t) => {
   const { state, spawn, run, children } = await setup(t);
-  state.settings = { reviewProvider: "pi", reviewModel: "sol", reviewReasoning: "medium" };
+  state.settings = { profiles: { reviewProvider: "pi", reviewModel: "sol", reviewReasoning: "medium" } };
   state.choices = [];
   assert.notEqual((await run(["review", ...reuse])).exitCode, 0);
   state.choices = ["medium", "high"];
@@ -255,6 +260,40 @@ test("review reuses the implementation environment and omits only confirmed abse
     assert.equal("reasoningLevel" in child, false);
     assert.deepEqual(child.environment, { type: "reuse", environmentId: "implementation" });
   }
+});
+
+test("explicit run IDs survive renames, read edits at review and never fall back after deletion", async t => {
+  const { harness, run, spawn, children, state } = await setup(t);
+  harness.inspection.sdk.stub("providers.models", () => ({
+    providers: [{ id: "pi", available: true }], models: [{ model: "astra" }, { model: "sol" }], selectedOnlyModels: [],
+  }));
+  const rpc = harness.behavior;
+  const { id } = await rpc.callRpc("team_update", { action: "save", name: "Economy" }) as { id: string };
+  const edit = (reviewModel: string) => rpc.callRpc("team_update", {
+    action: "edit", id, unset: [], set: {
+      provider: "pi", model: "sol", reasoning: "medium",
+      reviewProvider: "pi", reviewModel, reviewReasoning: "medium",
+    },
+  });
+  await edit("astra");
+  const preview = await rpc.runCli(["settings", "--json", "--team", "Economy"], ctx);
+  assert.equal(preview.exitCode, 0, preview.stderr);
+  const parsed = JSON.parse(preview.stdout!);
+  assert.equal(parsed.profiles.review.model, "astra");
+  const args = ["--team-id", parsed.teamId];
+  assert.equal((await spawn("implement", ...worktree, ...args)).profile.model, "sol");
+  await rpc.callRpc("team_update", { action: "rename", id, name: "New name" });
+  state.settings = { profiles: { reviewProvider: "", reviewModel: "", reviewReasoning: "" } };
+  await edit("invalid");
+  assert.notEqual((await run(["review", ...reuse, ...args])).exitCode, 0);
+  await edit("sol");
+  assert.equal((await spawn("review", ...reuse, ...args)).profile.model, "sol");
+  assert.equal((await spawn("review", ...reuse, ...args, "--override", "reviewModel=astra", ...reason)).profile.model, "astra");
+  assert.ok((await spawn("review", ...reuse)).profile.sameAsThread);
+  await rpc.callRpc("team_update", { action: "delete", id, confirm: true });
+  await rpc.callRpc("team_update", { action: "save", name: "Economy" });
+  assert.notEqual((await run(["review", ...reuse, ...args])).exitCode, 0);
+  assert.equal(children.length, 4);
 });
 
 test("cancellation during discovery prevents launch even if discovery succeeds", async (t) => {

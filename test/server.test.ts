@@ -96,6 +96,8 @@ test("a fresh install has delegation off and profiles that use the thread's own 
   const view = await settingsFor(harness, { threadId: "thr_1" });
   assert.equal(view.projectId, "proj_a");
   assert.equal(view.values.delegation, "off");
+  assert.equal("teams" in view, false);
+  assert.equal("selections" in view, false);
   assert.equal(view.values.model, "");
   assert.deepEqual(view.profiles.implement, {
     provider: "claude-code",
@@ -108,6 +110,153 @@ test("a fresh install has delegation off and profiles that use the thread's own 
   assert.equal(view.values.land, "none");
   assert.equal(view.sources.passes, "global");
   await harness.lifecycle.dispose();
+});
+
+test("legacy model keys are ignored without changing behaviour or applying stale selections", async t => {
+  const original = await setUp();
+  await original.kv.set("global", { land: "pr", model: "old", reviewModel: "old" });
+  await original.kv.set("project:proj_a", {
+    provider: "obsolete", passes: 3, profiles: { model: 4, land: "ff" }, teamId: "default", generation: "old",
+  });
+  const { harness } = await original.lifecycle.reload(plugin);
+  t.after(() => harness.lifecycle.dispose());
+  harness.inspection.sdk.stub("threads.getPluginMetadata", () => ({ settings: {
+    reviewReasoning: "low", trackerUpdates: "off", teamId: "unknown", generation: "initial",
+  } }));
+  await harness.behavior.callRpc("team_update", { action: "save", name: "Second" });
+  const view = await settingsFor(harness, { threadId: "thr_1" });
+  assert.deepEqual(view.selections, { global: "default", project: null, thread: null });
+  assert.deepEqual(view.levels.project, { passes: 3 });
+  assert.deepEqual(view.levels.thread, { trackerUpdates: "off" });
+  assert.equal(view.values.land, "pr");
+  assert.ok(Object.values(view.profiles).every(profile => profile.sameAsThread && profile.reasoning === "high"));
+});
+
+test("stored teams tolerate future profile keys without relaxing RPC validation", async t => {
+  const original = await setUp();
+  const profiles = { provider: "pi", model: modelIds.pi, reasoning: "medium", futureModel: "new" };
+  await original.kv.set("global", { delegation: "strict", trackerUpdates: "off", teams: {
+    generation: "one", global: "saved", items: [{ id: "saved", name: "Saved", profiles }],
+  } });
+  const { harness } = await original.lifecycle.reload(plugin);
+  t.after(() => harness.lifecycle.dispose());
+  const view = await harness.behavior.callRpc("settings_get", {}) as SettingsView;
+  assert.equal(view.selections.global, "saved");
+  assert.equal(view.values.delegation, "strict");
+  assert.equal(view.values.trackerUpdates, "off");
+  assert.deepEqual(view.profiles.implement, {
+    provider: "pi", model: modelIds.pi, reasoning: "medium", sameAsThread: false, issue: null,
+  });
+  await assert.rejects(harness.behavior.callRpc("team_update", { action: "edit", id: "saved", set: profiles, unset: [] }));
+});
+
+test("team save explains invalid names", async t => {
+  const host = await setUp();
+  t.after(() => host.lifecycle.dispose());
+  for (const [name, message] of [["-bad", /Start with a letter or number/], ["Inherit", /other than Inherit/],
+    ["x".repeat(81), /at most 80 characters/]] as const) {
+    // End option parsing so the SDK passes a leading hyphen as part of the name.
+    const result = await host.behavior.runCli(["team", "save", "--", name], {});
+    assert.notEqual(result.exitCode, 0);
+    assert.match(result.stderr ?? "", message);
+  }
+});
+
+test("team CLI previews, saved selections, local resets and validation are independent", async t => {
+  const host = await setUp();
+  t.after(() => host.lifecycle.dispose());
+  const target = { threadId: "thr_1" };
+  const cli = async (...args: string[]) => {
+    const result = await host.behavior.runCli([...args, "--json"], target);
+    assert.equal(result.exitCode, 0, result.stderr);
+    return JSON.parse(result.stdout!) as SettingsView;
+  };
+  const rpc = (method: string, input: unknown) => host.behavior.callRpc(method, input);
+  const review = { reviewProvider: "pi", reviewModel: modelIds.pi, reviewReasoning: "high" };
+  await rpc("settings_update", { level: "global", set: { ...review, land: "pr", trackerUpdates: "off" } });
+  await cli("team", "save", "Economy");
+  const saved = await cli("settings");
+  const id = saved.teams[1].id;
+  assert.equal(saved.selections.global, "default");
+  assert.equal(saved.teamId, undefined);
+  await rpc("team_update", { action: "edit", id, set: { model: "missing" }, unset: [] });
+  assert.equal((await cli("settings")).values.model, "");
+  const selected = await cli("set", "team", "Economy", "--level", "global");
+  await assert.rejects(rpc("settings_update", {
+    level: "global", expectedGlobal: "default", set: { model: "stale" },
+  }), /global selection changed/);
+  assert.equal((await cli("settings")).values.model, "missing");
+  assert.ok(selected.profileIssues.global.implement);
+  assert.equal(selected.profiles.review.issue, null);
+  assert.equal(selected.profiles.review.model, modelIds.pi);
+  const same = { reviewProvider: "", reviewModel: "", reviewReasoning: "" };
+  await rpc("settings_update", { ...target, level: "project", set: { ...same, land: "none" } });
+  assert.ok((await cli("settings")).profiles.review.sameAsThread);
+  const explicit = await cli("set", "team", "Economy", "--level", "thread");
+  assert.equal(explicit.selections.thread, id);
+  assert.equal(explicit.profiles.review.model, modelIds.pi);
+  await rpc("settings_update", { ...target, level: "thread", set: { ...same, model: "thread-model" } });
+  const beforeRun = await cli("settings");
+  assert.ok(beforeRun.profiles.review.sameAsThread);
+  const run = await cli("settings", "--team", "Economy", "--override", "reviewReasoning=medium");
+  assert.equal(run.teamId, id);
+  assert.equal(run.profiles.review.model, modelIds.pi);
+  assert.equal(run.profiles.review.reasoning, "medium");
+  assert.equal(run.values.land, "none");
+  assert.equal(run.values.trackerUpdates, "off");
+  assert.equal(run.profiles.implement.model, "missing");
+  assert.deepEqual(run.values, beforeRun.values);
+  assert.deepEqual(run.sources, beforeRun.sources);
+  assert.equal(run.summary, beforeRun.summary);
+  assert.match(run.summary, /thread-model/);
+  await rpc("settings_update", { ...target, level: "thread", unset: ["model"] });
+  const inherit = await cli("unset", "team", "--level", "thread");
+  assert.deepEqual(inherit.levels.thread, same);
+  await rpc("settings_update", { ...target, level: "thread", selection: id, unset: Object.keys(same) });
+  await rpc("team_update", { action: "rename", id, name: "Budget" });
+  const renamed = await cli("settings");
+  assert.equal(renamed.selections.thread, id);
+  assert.equal(renamed.profiles.review.model, modelIds.pi);
+  for (const args of [["settings", "--team", "Economy"], ["team", "save", "budget"], ["team", "save", " "],
+    ["set", "team", "unknown", "--level", "global"], ["unset", "team", "--level", "global"]]) {
+    assert.notEqual((await host.behavior.runCli([...args, "--json"], target)).exitCode, 0);
+  }
+  for (const bad of [{ action: "edit", id, set: { land: "ff" }, unset: [] },
+    { action: "edit", id, set: {}, unset: ["trackerUpdates"] }, { action: "rename", id, name: "Default" },
+    { action: "save", name: "bad\nname" }, { action: "delete", id }, { action: "delete", id, confirm: true },
+    { action: "delete", id, confirm: true, replacement: id }, { action: "delete", id, confirm: true, replacement: "gone" }]) {
+    await assert.rejects(rpc("team_update", bad));
+  }
+  assert.deepEqual((await cli("settings")).selections, renamed.selections);
+});
+
+test("deletion invalidates references and returning to one permanently clears surviving selections", async t => {
+  const host = await setUp();
+  const target = { threadId: "thr_1" };
+  const manage = async (input: unknown) => (await host.behavior.callRpc("team_update", input)) as { id: string };
+  const a = await manage({ action: "save", name: "A" });
+  const b = await manage({ action: "save", name: "B" });
+  const set = { model: "local", passes: 3 };
+  for (const level of ["project", "thread"]) {
+    await host.behavior.callRpc("settings_update", { ...target, level, selection: a.id, set });
+  }
+  await manage({ action: "delete", id: a.id, confirm: true });
+  const inherited = await settingsFor(host, target);
+  assert.deepEqual(inherited.selections, { global: "default", project: null, thread: null });
+  for (const level of ["project", "thread"] as const) {
+    assert.deepEqual(inherited.levels[level], set);
+    await host.behavior.callRpc("settings_update", { ...target, level, selection: b.id });
+  }
+  await manage({ action: "delete", id: "default", confirm: true, replacement: b.id });
+  await assert.rejects(manage({ action: "delete", id: b.id, confirm: true }));
+  await assert.rejects(host.behavior.callRpc("settings_update", { ...target, level: "project", selection: b.id }));
+  const { harness } = await host.lifecycle.reload(plugin);
+  t.after(() => harness.lifecycle.dispose());
+  await harness.behavior.callRpc("team_update", { action: "save", name: "Default" });
+  const after = await settingsFor(harness, target);
+  assert.deepEqual(after.selections, { global: b.id, project: null, thread: null });
+  assert.deepEqual(after.levels.thread, set);
+  assert.deepEqual(after.levels.project, set);
 });
 
 test("a project value applies to every thread in the project; a thread value only to that thread", async () => {
@@ -182,7 +331,8 @@ test("changing the value for all projects and removing it restores the default",
   );
   assert.equal(result.exitCode, 0, result.stderr);
   assert.match(result.stdout ?? "", /Warning \(implement\): Choose a provider, model and reasoning level/);
-  assert.deepEqual(await original.kv.get("global"), { model: "gpt-6.2-astra" });
+  const stored = await original.kv.get<{ teams: { items: { profiles: unknown }[] } }>("global");
+  assert.deepEqual(stored?.teams.items[0].profiles, { model: "gpt-6.2-astra" });
   const { bb, harness } = await original.lifecycle.reload(plugin);
   assert.equal((await settingsFor(harness, {})).values.model, "gpt-6.2-astra");
   const view = (await harness.behavior.callRpc("settings_get", {})) as SettingsView;
@@ -193,7 +343,7 @@ test("changing the value for all projects and removing it restores the default",
   );
   assert.equal(result.exitCode, 0, result.stderr);
   assert.equal((await settingsFor(harness, {})).values.model, "");
-  assert.equal(await bb.storage.kv.get("global"), undefined);
+  assert.deepEqual((await bb.storage.kv.get<typeof stored>("global"))?.teams.items[0].profiles, {});
   await harness.lifecycle.dispose();
 });
 
@@ -264,7 +414,8 @@ test("the settings page can save and clear a global profile without a thread or 
   for (const set of [selected, empty]) {
     const before = harness.inspection.realtimeSignals.length;
     await harness.behavior.callRpc("settings_update", { level: "global", set });
-    assert.deepEqual(await harness.kv.get("global"), set);
+    const stored = await harness.kv.get<{ teams: { items: { profiles: unknown }[] } }>("global");
+    assert.deepEqual(stored?.teams.items[0].profiles, set);
     const view = await read();
     assert.deepEqual(view.levels.global, { ...initial.levels.global, ...set });
     assert.equal(view.profiles.review.issue, null);
@@ -690,7 +841,7 @@ test("run-only CLI overrides check effective profiles without changing saved set
   });
   assert.ok(view.profileIssues.thread.implement);
   assert.deepEqual(view.values, saved.values);
-  assert.deepEqual(await settingsFor(harness, target), saved);
+  assert.deepEqual(await harness.behavior.callRpc("settings_get", target), saved);
   assert.equal(harness.inspection.realtimeSignals.length, before);
   const bad = await harness.behavior.runCli(["settings", "--json", "--override", "investigateModel=bad"], target);
   assert.match(JSON.parse(bad.stdout ?? "").profiles.investigate.issue, /isn't offered/);
@@ -804,9 +955,9 @@ test("startup restores policy without fetching models until settings are read", 
   const original = await setUp();
   await original.kv.set("global", {
     delegation: "strict",
-    provider: "pi",
-    model: "openai-codex/gpt-6.2-sol",
-    reasoning: "medium",
+    teams: { global: "a", generation: "one", items: [{ id: "a", name: "One", profiles: {
+      provider: "pi", model: "openai-codex/gpt-6.2-sol", reasoning: "medium",
+    } }] },
   });
   await original.kv.set("project:proj_a", { passes: 3 });
   await original.kv.set("project:proj_b", { provider: "codex", model: modelIds.codex });

@@ -18,6 +18,14 @@ import { discoverTasks, discoveryInput } from "./task-discovery.ts";
 import { discoverySchema } from "./task-results.ts";
 import {
   DEFAULT_SETTINGS,
+  DEFAULT_TEAMS,
+  teamsSchema,
+  storedTeamsSchema,
+  teamNameSchema,
+  profileOverridesSchema,
+  splitSettings,
+  type Teams,
+  type Team,
   PROFILE_KEYS,
   delegationInstructions,
   resolveProfile,
@@ -60,7 +68,20 @@ const profileIssuesSchema = z.object({
   investigate: z.string().nullable(),
   review: z.string().nullable(),
 });
+const teamId = z.string().min(1);
+const teamChange = z.discriminatedUnion("action", [
+  z.object({ action: z.literal("save"), name: teamNameSchema }).strict(),
+  z.object({ action: z.literal("rename"), id: teamId, name: teamNameSchema }).strict(),
+  z.object({ action: z.literal("delete"), id: teamId, confirm: z.literal(true), replacement: teamId.optional() }).strict(),
+  z.object({ action: z.literal("edit"), id: teamId, set: profileOverridesSchema, unset: z.array(settingKeySchema.refine(isProfileKey)) }).strict(),
+]);
+export type TeamChange = z.infer<typeof teamChange>;
 const settingsViewSchema = z.object({
+  teams: z.array(z.object({ id: teamId, name: teamNameSchema })),
+  selections: z.object({ global: teamId, project: teamId.nullable(), thread: teamId.nullable() }),
+  teamId: teamId.optional(),
+  preview: z.object({ values: settingsSchema, issues: profileIssuesSchema }).optional(),
+  projectValues: settingsSchema,
   projectId: z.string().nullable(),
   threadId: z.string().nullable(),
   environmentId: z.string().nullable(),
@@ -89,7 +110,8 @@ export type SettingsView = z.infer<typeof settingsViewSchema>;
 
 export const rpcContract = defineRpcContract({
   changes: { input: changesInput, output: changesOutput },
-  settings_get: { input: targetSchema, output: settingsViewSchema },
+  settings_get: { input: targetSchema.extend({ previewId: teamId.optional() }).strict(), output: settingsViewSchema },
+  team_update: { input: teamChange, output: z.object({ id: teamId }) },
   task_discover: {
     input: discoveryInput,
     output: discoverySchema,
@@ -104,9 +126,11 @@ export const rpcContract = defineRpcContract({
   settings_update: {
     input: targetSchema.extend({
       level: levelSchema,
+      selection: teamId.nullable().optional(),
+      expectedGlobal: teamId.optional(),
       set: overridesSchema.default({}),
       unset: z.array(settingKeySchema).default([]),
-    }),
+    }).strict(),
     output: settingsViewSchema,
   },
   project_overrides_list: {
@@ -117,6 +141,7 @@ export const rpcContract = defineRpcContract({
           projectId: z.string(),
           name: z.string(),
           overrides: overridesSchema,
+          team: z.string().optional(),
         }),
       ),
     }),
@@ -137,8 +162,33 @@ type Target = { threadId?: string; projectId?: string };
 export default async function plugin(bb: BbPluginApi) {
   // configure() runs synchronously, so the values it needs for all projects
   // and for each project are kept in memory and updated on every change.
-  let globalOverrides = readOverrides(await bb.storage.kv.get(GLOBAL_KEY));
-  const globalValues = () => ({ ...DEFAULT_SETTINGS, ...globalOverrides });
+  async function readGlobal() {
+    const stored = await bb.storage.kv.get<{ teams?: unknown }>(GLOBAL_KEY);
+    const teams = stored?.teams === undefined ? DEFAULT_TEAMS : storedTeamsSchema.parse(stored.teams);
+    const { behaviour } = splitSettings(readOverrides(stored));
+    return { teams, behaviour };
+  }
+  let global = await readGlobal();
+  const globalValues = () => ({ ...DEFAULT_SETTINGS, ...global.behaviour });
+
+  async function saveGlobal(teams: Teams, behaviour: Overrides) {
+    const stored = teams === DEFAULT_TEAMS ? behaviour : { ...behaviour, teams: teamsSchema.parse(teams) };
+    if (Object.keys(stored).length === 0) await bb.storage.kv.delete(GLOBAL_KEY);
+    else await bb.storage.kv.set(GLOBAL_KEY, stored);
+    global = { teams, behaviour };
+  }
+
+  function requireTeam(teams: Teams, id: string) {
+    const team = teams.items.find(item => item.id === id);
+    if (!team) throw new PluginCliError("The selected team no longer exists.", { code: "unknown_team" });
+    return team;
+  }
+
+  function namedTeam(name: string) {
+    const team = global.teams.items.find(item => item.name.toLowerCase() === name.trim().toLowerCase());
+    if (!team) throw new PluginCliError(`Unknown team "${name}".`, { code: "unknown_team" });
+    return team;
+  }
   const writes = new Map<string, Promise<unknown>>();
 
   // Lookups may finish out of order. Wait for the previous write even if
@@ -159,14 +209,22 @@ export default async function plugin(bb: BbPluginApi) {
   }
   const projectCache = new Map<string, Overrides>();
 
-  async function readProject(projectId: string | null): Promise<Overrides> {
-    if (projectId === null) return {};
-    return readOverrides(await bb.storage.kv.get(PROJECT_KEY_PREFIX + projectId));
+  function localSettings(stored: unknown, teams: Teams) {
+    const data = stored as { profiles?: unknown; generation?: unknown; teamId?: unknown } | null;
+    const { behaviour } = splitSettings(readOverrides(stored));
+    const { profiles } = splitSettings(readOverrides(data?.profiles));
+    const team = teams.items.length > 1 && data?.generation === teams.generation
+      ? teams.items.find(item => item.id === data.teamId) : undefined;
+    return { overrides: { ...behaviour, ...profiles }, team };
+  }
+
+  async function readProject(projectId: string | null, teams = global.teams) {
+    return localSettings(projectId && await bb.storage.kv.get(PROJECT_KEY_PREFIX + projectId), teams);
   }
 
   for (const key of await bb.storage.kv.list(PROJECT_KEY_PREFIX)) {
     const id = key.slice(PROJECT_KEY_PREFIX.length);
-    projectCache.set(id, await readProject(id));
+    projectCache.set(id, (await readProject(id)).overrides);
   }
 
   type Scope = { environmentId: string } | { projectId?: string };
@@ -272,10 +330,9 @@ export default async function plugin(bb: BbPluginApi) {
     return result(null);
   }
 
-  async function readThread(threadId: string | null): Promise<Overrides> {
-    if (threadId === null) return {};
-    const metadata = await bb.sdk.threads.getPluginMetadata({ threadId });
-    return readOverrides(metadata?.[THREAD_METADATA_KEY]);
+  async function readThread(threadId: string | null, teams = global.teams) {
+    const metadata = threadId ? await bb.sdk.threads.getPluginMetadata({ threadId }) : null;
+    return localSettings(metadata?.[THREAD_METADATA_KEY], teams);
   }
 
   async function resolveTarget(target: Target) {
@@ -294,12 +351,16 @@ export default async function plugin(bb: BbPluginApi) {
 
   async function readSettings(target: Awaited<ReturnType<typeof resolveTarget>>, fresh = false) {
     const { threadId, thread, projectId } = target;
+    const { teams, behaviour } = fresh ? await readGlobal() : global;
+    const project = await readProject(projectId, teams);
+    const local = await readThread(threadId, teams);
     const levels = {
-      global: fresh ? { ...DEFAULT_SETTINGS, ...readOverrides(await bb.storage.kv.get(GLOBAL_KEY)) } : globalValues(),
-      project: await readProject(projectId),
-      thread: await readThread(threadId),
+      global: { ...DEFAULT_SETTINGS, ...behaviour, ...requireTeam(teams, teams.global).profiles },
+      project: project.overrides,
+      thread: local.overrides,
     };
-    const resolved = resolveSettings(levels);
+    const selected = { project: project.team, thread: local.team };
+    const resolved = resolveSettings(levels, selected);
     const options = threadId === null ? null :
       await bb.sdk.threads.defaultExecutionOptions({ threadId }).catch((error) => {
         if (fresh) throw error;
@@ -310,16 +371,22 @@ export default async function plugin(bb: BbPluginApi) {
       model: options?.model ?? "",
       reasoning: options?.reasoningLevel ?? "",
     };
-    return { levels, resolved, own };
+    return { levels, resolved, own, teams, selected };
+  }
+
+  function runValues(values: DelegateSettings, team: Team) {
+    return { ...DEFAULT_SETTINGS, ...splitSettings(values).behaviour, ...team.profiles };
   }
 
   async function view(
     target: Awaited<ReturnType<typeof resolveTarget>>,
     run: Overrides = {},
+    previewId?: string,
   ): Promise<SettingsView> {
     const { threadId, thread, projectId, scope } = target;
-    const { levels, resolved, own } = await readSettings(target);
-    const projectValues = { ...levels.global, ...levels.project };
+    const { levels, resolved, own, teams, selected } = await readSettings(target);
+    const projectValues = resolveSettings({ ...levels, thread: {} }, { project: selected.project }).values;
+    const previewValues = previewId === undefined ? undefined : runValues(resolved.values, requireTeam(teams, previewId));
     async function profiles(values: DelegateSettings, overrides?: Overrides) {
       async function check(role: ProfileRole) {
         const profile = resolveProfile(values, role, own, overrides);
@@ -334,14 +401,18 @@ export default async function plugin(bb: BbPluginApi) {
       ]);
       return { implement, document, investigate, review };
     }
-    async function issues(values: DelegateSettings) {
-      const { implement, document, investigate, review } = await profiles(values);
+    function issues({ implement, document, investigate, review }: SettingsView["profiles"]) {
       return { implement: implement.issue, document: document.issue, investigate: investigate.issue, review: review.issue };
     }
-    const [global, project, saved, effective] = await Promise.all([
-      issues(levels.global), issues(projectValues), issues(resolved.values), profiles(resolved.values, run),
+    const [globalProfiles, project, saved, effective] = await Promise.all([
+      profiles(levels.global), profiles(projectValues), profiles(resolved.values),
+      profiles(previewValues ?? resolved.values, run),
     ]);
     return {
+      teams: teams.items.map(({ id, name }) => ({ id, name })),
+      selections: { global: teams.global, project: selected.project?.id ?? null, thread: selected.thread?.id ?? null },
+      ...(previewValues && { teamId: previewId, preview: { values: previewValues, issues: issues(effective) } }),
+      projectValues,
       projectId,
       threadId,
       environmentId: target.environmentId,
@@ -349,14 +420,49 @@ export default async function plugin(bb: BbPluginApi) {
       levels,
       summary: summariseSettings(resolved.values),
       profiles: effective,
-      profileIssues: { global, project, thread: saved },
+      profileIssues: { global: issues(globalProfiles), project: issues(project), thread: issues(saved) },
     };
+  }
+
+  async function manage(change: TeamChange) {
+    let id = change.action === "save" ? crypto.randomUUID() : change.id;
+    await serialise("global", async () => null, async () => {
+      const teams = structuredClone(global.teams);
+      const team = requireTeam(teams, change.action === "save" ? teams.global : id);
+      if ((change.action === "save" || change.action === "rename") && teams.items.some(item =>
+        item.id !== id && item.name.toLowerCase() === change.name.toLowerCase())) {
+        throw new PluginCliError("Choose a unique team name.", { code: "duplicate_team" });
+      }
+      switch (change.action) {
+        case "save":
+          teams.items.push({ id, name: change.name, profiles: { ...team.profiles } });
+          break;
+        case "rename":
+          team.name = change.name;
+          break;
+        case "edit":
+          team.profiles = applyOverrides(team.profiles, change);
+          break;
+        case "delete":
+          if (teams.items.length === 1) throw new Error("Cannot delete the last team.");
+          if (teams.global === id) {
+            if (!change.replacement || change.replacement === id) throw new Error("Choose a replacement team.");
+            teams.global = requireTeam(teams, change.replacement).id;
+          } else if (change.replacement !== undefined) throw new Error("The global selection changed. Check it again.");
+          teams.items = teams.items.filter(item => item.id !== id);
+          if (teams.items.length === 1) teams.generation = crypto.randomUUID();
+          id = teams.global;
+      }
+      await saveGlobal(teams, global.behaviour);
+    });
+    bb.realtime.publish(SETTINGS_CHANGED, { level: "global" });
+    return { id };
   }
 
   async function update(
     target: Target,
     level: Level,
-    change: { set: Overrides; unset: readonly SettingKey[] },
+    change: { set: Overrides; unset: readonly SettingKey[]; selection?: string | null; expectedGlobal?: string },
     providerToCheck?: string,
   ): Promise<SettingsView> {
     async function lookup() {
@@ -366,25 +472,42 @@ export default async function plugin(bb: BbPluginApi) {
     // A project can be named directly or inferred from any of its threads.
     const queue = level === "thread" ? `thread:${target.threadId}` : level;
     const resolvedTarget = await serialise(queue, lookup, async ({ threadId, projectId }) => {
+      const { teams } = global;
+      const { selection } = change;
+      if (selection != null) requireTeam(teams, selection);
       if (level === "global") {
-        const next = applyOverrides(globalOverrides, change);
-        if (Object.keys(next).length === 0) await bb.storage.kv.delete(GLOBAL_KEY);
-        else await bb.storage.kv.set(GLOBAL_KEY, next);
-        globalOverrides = next;
-      } else if (level === "project") {
+        if (selection === null) throw new Error("The global selection cannot inherit.");
+        if (change.expectedGlobal !== undefined && change.expectedGlobal !== teams.global) {
+          throw new Error("The global selection changed. Check the models again.");
+        }
+        const id = selection ?? teams.global;
+        const team = requireTeam(teams, id);
+        const { profiles, behaviour } = splitSettings(applyOverrides({ ...global.behaviour, ...team.profiles }, change));
+        const editsModel = SETTING_KEYS.some(key => isProfileKey(key) && (change.set[key] !== undefined || change.unset.includes(key)));
+        await saveGlobal(editsModel || selection ? {
+          ...teams, global: id, items: teams.items.map(item => item.id === id ? { ...item, profiles } : item),
+        } : teams, behaviour);
+        return;
+      }
+      if (selection && teams.items.length === 1) throw new Error("With one team this level always inherits.");
+      const current = level === "project" ? await readProject(projectId, teams) : await readThread(threadId, teams);
+      const id = selection === undefined ? current.team?.id : selection;
+      const next = applyOverrides(current.overrides, change);
+      const { profiles, behaviour } = splitSettings(next);
+      const stored = {
+        ...behaviour,
+        ...(Object.keys(profiles).length && { profiles }),
+        ...(id && { teamId: id, generation: teams.generation }),
+      };
+      if (level === "project") {
         if (projectId === null) throw new Error("No project to change.");
         const key = PROJECT_KEY_PREFIX + projectId;
-        const next = applyOverrides(await readProject(projectId), change);
-        if (Object.keys(next).length === 0) await bb.storage.kv.delete(key);
-        else await bb.storage.kv.set(key, next);
+        if (Object.keys(stored).length === 0) await bb.storage.kv.delete(key);
+        else await bb.storage.kv.set(key, stored);
         projectCache.set(projectId, next);
       } else {
         if (threadId === null) throw new Error("No thread to change.");
-        const next = applyOverrides(await readThread(threadId), change);
-        await bb.sdk.threads.updatePluginMetadata({
-          threadId,
-          set: { [THREAD_METADATA_KEY]: next },
-        });
+        await bb.sdk.threads.updatePluginMetadata({ threadId, set: { [THREAD_METADATA_KEY]: stored } });
       }
     });
     try {
@@ -416,7 +539,8 @@ export default async function plugin(bb: BbPluginApi) {
   const host = bb.hosts.experimental_client({ contract: hostContract });
   bb.rpc.register(rpcContract, {
     changes: (input, context) => readChanges(bb.sdk, input, context.experimental_signal),
-    settings_get: async (target) => view(await resolveTarget(target)),
+    settings_get: async ({ previewId, ...target }) => view(await resolveTarget(target), {}, previewId),
+    team_update: manage,
     task_discover: async (input, context) => {
       const { workspace, projectId } = input;
       const threadId = workspace.kind === "thread" ? workspace.threadId : null;
@@ -427,7 +551,7 @@ export default async function plugin(bb: BbPluginApi) {
         }
         if (input.override) return true;
         const { values } = resolveSettings({
-          global: globalValues(), project: await readProject(projectId), thread: await readThread(threadId),
+          global: globalValues(), project: (await readProject(projectId)).overrides, thread: (await readThread(threadId)).overrides,
         });
         return values.tracker === input.tracker;
       };
@@ -442,8 +566,8 @@ export default async function plugin(bb: BbPluginApi) {
       // it as a default here only, never when validating explicit CLI values.
       return checkProfile({ provider, model, reasoning, sameAsThread: false, inheritedReasoning: true }, scope);
     },
-    settings_update: ({ level, set, unset, ...target }) =>
-      update(target, level, { set, unset }),
+    settings_update: ({ level, set, unset, selection, expectedGlobal, ...target }) =>
+      update(target, level, { set, unset, selection, expectedGlobal }),
     project_overrides_list: async () => {
       const keys = await bb.storage.kv.list(PROJECT_KEY_PREFIX);
       const projects = await bb.sdk.projects.list();
@@ -453,16 +577,18 @@ export default async function plugin(bb: BbPluginApi) {
       const rows = await Promise.all(
         keys.map(async (key) => {
           const projectId = key.slice(PROJECT_KEY_PREFIX.length);
+          const { overrides, team } = await readProject(projectId);
           return {
             projectId,
             name: names.get(projectId) ?? projectId,
-            overrides: await readProject(projectId),
+            overrides,
+            ...(team && { team: team.name }),
           };
         }),
       );
       return {
         projects: rows
-          .filter((row) => Object.keys(row.overrides).length > 0)
+          .filter((row) => row.team || Object.keys(row.overrides).length > 0)
           .sort((a, b) => a.name.localeCompare(b.name)),
       };
     },
@@ -493,7 +619,7 @@ export default async function plugin(bb: BbPluginApi) {
 
   const keyPositional = {
     name: "key",
-    description: `One of: ${SETTING_KEYS.join(", ")}`,
+    description: `One of: team, ${SETTING_KEYS.join(", ")}`,
     required: true,
   } as const;
 
@@ -557,6 +683,11 @@ export default async function plugin(bb: BbPluginApi) {
       (key) =>
         `${key.padEnd(width)}  ${String(settingsView.values[key])}  (${LEVEL_LABELS[settingsView.sources[key]]})`,
     );
+    if (settingsView.teams.length > 1) {
+      const { global, project, thread } = settingsView.selections;
+      const id = thread ?? project ?? global;
+      lines.unshift(`Team: ${settingsView.teams.find(team => team.id === id)?.name}`);
+    }
     for (const role of PROFILE_ROLES) {
       const { issue } = settingsView.profiles[role];
       if (issue !== null) lines.push(`Warning (${role}): ${issue}`);
@@ -587,10 +718,13 @@ export default async function plugin(bb: BbPluginApi) {
     return run;
   }
 
-  const reply = (settingsView: SettingsView, json: boolean, changedLevel?: Level) => ({
-    exitCode: 0,
-    stdout: json ? JSON.stringify(settingsView) : formatView(settingsView, changedLevel),
-  });
+  function reply(settingsView: SettingsView, json: boolean, changedLevel?: Level) {
+    if (!json) return { exitCode: 0, stdout: formatView(settingsView, changedLevel) };
+    // The supervisor needs effective profiles, not extra copies of form values.
+    const { projectValues, preview, teams, selections, ...settings } = settingsView;
+    const output = teams.length === 1 ? settings : { ...settings, teams, selections };
+    return { exitCode: 0, stdout: JSON.stringify(output) };
+  }
 
   bb.cli.register(
     defineCli({
@@ -599,9 +733,27 @@ export default async function plugin(bb: BbPluginApi) {
       description:
         "A value set for one thread takes precedence over one set for its project, which takes precedence over the value for all projects.",
       commands: {
+        team: cliCommand({
+          summary: "Save the current global profiles as a new team without selecting it",
+          positionals: [
+            { name: "action", required: true, description: "save" },
+            { name: "name", required: true, description: "Unique team name" },
+          ],
+          options: { json: targetOptions.json },
+          async run({ positionals, options }) {
+            if (positionals.action !== "save") {
+              throw new PluginCliError("Use team save <name>.", { code: "invalid_team" });
+            }
+            const name = teamNameSchema.safeParse(positionals.name);
+            if (!name.success) throw new PluginCliError(name.error.issues[0].message, { code: "invalid_team" });
+            const { id } = await manage({ action: "save", name: name.data });
+            return { exitCode: 0, stdout: options.json ? JSON.stringify({ id, name: name.data }) : `Saved ${name.data}.` };
+          },
+        }),
         spawn: cliCommand({
           summary: "Spawn a child using this supervisor's current role profile (returns JSON)",
           options: {
+            "team-id": { type: "string", description: "ID from an explicit one-run team preview" },
             role: { type: "enum", required: true, values: ["implement", "document", "investigate", "review"], description: "Child role" },
             title: { type: "string", required: true, description: "Child thread title" },
             prompt: { type: "string", required: true, description: "Brief text, not a filename" },
@@ -687,13 +839,16 @@ export default async function plugin(bb: BbPluginApi) {
                 code: "invalid_environment",
               });
             }
-            const { resolved, own } = await readSettings(supervisor, true);
+            const { resolved, own, teams } = await readSettings(supervisor, true);
+            const id = options["team-id"];
+            const values = id === undefined ? resolved.values : runValues(resolved.values, requireTeam(teams, id));
             signal.throwIfAborted();
             const { issue, ...profile } = await checkProfile(
-              resolveProfile(resolved.values, role, own, overrides), scope,
+              resolveProfile(values, role, own, overrides), scope,
             );
             if (issue) throw new PluginCliError(issue, { code: "invalid_profile" });
             signal.throwIfAborted();
+            if (id !== undefined) requireTeam(global.teams, id);
             const child = await bb.sdk.threads.spawn({
               projectId, parentThreadId: threadId, parentNotifications: "auto", title, prompt, environment,
               providerId: profile.provider, model: profile.model,
@@ -711,6 +866,7 @@ export default async function plugin(bb: BbPluginApi) {
           summary: "Show the settings that apply to a thread or project",
           options: {
             ...targetOptions,
+            team: { type: "string", description: "Preview a team for this run (requires --json)" },
             override: {
               type: "string", repeatable: true, placeholder: "key=value",
               description: "Check profiles with a run-only profile setting (repeatable, requires --json)",
@@ -722,6 +878,10 @@ export default async function plugin(bb: BbPluginApi) {
             }
             const run = parseOverrides(options.override ?? []);
             const target = await resolveTarget(cliTarget(options, ctx));
+            if (options.team !== undefined) {
+              if (!options.json) throw new PluginCliError("Use --json with --team.", { code: "invalid_team" });
+              return reply(await view(target, run, namedTeam(options.team).id), true);
+            }
             return reply(await view(target, run), options.json);
           },
         }),
@@ -742,6 +902,12 @@ export default async function plugin(bb: BbPluginApi) {
             ),
           },
           async run({ options, positionals }, ctx) {
+            if (positionals.key === "team") {
+              const target = cliTarget(options, ctx);
+              requireLevelTarget(options.level, target);
+              const selection = namedTeam(positionals.value).id;
+              return reply(await update(target, options.level, { set: {}, unset: [], selection }), options.json, options.level);
+            }
             const key = requireKey(positionals.key);
             const parsed = parseSettingValue(key, positionals.value);
             if (!parsed.ok) {
@@ -768,9 +934,12 @@ export default async function plugin(bb: BbPluginApi) {
             level: levelOption("Which level to remove the value from"),
           },
           async run({ options, positionals }, ctx) {
-            const key = requireKey(positionals.key);
             const target = cliTarget(options, ctx);
             requireLevelTarget(options.level, target);
+            if (positionals.key === "team") {
+              return reply(await update(target, options.level, { set: {}, unset: [], selection: null }), options.json);
+            }
+            const key = requireKey(positionals.key);
             return reply(
               await update(target, options.level, { set: {}, unset: [key] }),
               options.json,

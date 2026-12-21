@@ -5,13 +5,14 @@ import {
   useRpc,
   type ExperimentalThreadContextCardProps,
 } from "@get-bb/plugin-sdk/app";
-import type { SettingsView, rpcContract } from "./server.ts";
+import type { SettingsView, TeamChange, rpcContract } from "./server.ts";
 import {
   DEFAULT_SETTINGS,
   LEVEL_LABELS,
   describeSettings,
   pickerTarget,
-  type DelegateSettings,
+  isProfileKey,
+  teamNameSchema,
   type Level,
   type Overrides,
   type SettingKey,
@@ -25,8 +26,8 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { type Target, type Update, useDelegateSettings } from "./use-delegate-settings.ts";
-import { ICON, LoadStatus, SettingsFields } from "./fields.tsx";
+import { type Target, type Update, useDelegateSettings, useTeamPreview } from "./use-delegate-settings.ts";
+import { ICON, LoadStatus, SettingsFields, TeamSelect, controlClass } from "./fields.tsx";
 
 // --- Thread context card row and settings dialog ----------------------------
 
@@ -44,31 +45,35 @@ function LevelSettings({
   update: Update;
 }) {
   const own = settings.levels[level];
-  const below: DelegateSettings =
-    level === "thread"
-      ? { ...settings.levels.global, ...settings.levels.project }
-      : level === "project" ? settings.levels.global : DEFAULT_SETTINGS;
+  const values = level === "thread" ? settings.values : level === "project" ? settings.projectValues : settings.levels.global;
   const hasOverride = (key: SettingKey) =>
-    level === "global" ? own[key] !== below[key] : own[key] !== undefined;
+    level === "global" ? own[key] !== DEFAULT_SETTINGS[key] : own[key] !== undefined;
+  const { teams, selections } = settings;
+  const selection = selections[level];
+  const inherited = level === "thread" ? selections.project ?? selections.global : selections.global;
+  const expected = level === "global" ? { expectedGlobal: selections.global } : {};
   const resetLabel = level === "global"
     ? "Reset to the plugin default"
     : `Reset to the value for ${level === "thread" ? "the project" : LEVEL_LABELS.global}`;
   return (
     <SettingsFields
-      key={level}
+      key={`${level}:${selection}:${inherited}`}
       target={pickerTarget(settings)}
-      values={{ ...below, ...own }}
+      modelControls={teams.length > 1 && <TeamSelect teams={teams} value={selection ?? ""}
+        inherit={level === "global" ? undefined : `Inherit (${teams.find(team => team.id === inherited)?.name})`}
+        onChange={id => void update(level, { selection: id || null })} />}
+      values={values}
       issues={settings.profileIssues[level]}
       hasOverride={hasOverride}
-      onChange={(set) => void update(level, { set })}
+      onChange={(set) => void update(level, { set, ...(Object.keys(set).some(key => isProfileKey(key as SettingKey)) && expected) })}
       extra={(keys) =>
         keys.some(hasOverride) ? (
           <Button
             variant="ghost"
             size="sm"
             className="h-7 px-2 text-xs"
-            aria-label={resetLabel}
-            onClick={() => void update(level, { unset: keys })}
+            aria-label={isProfileKey(keys[0]) && selection && level !== "global" ? "Reset to the selected model" : resetLabel}
+            onClick={() => void update(level, { unset: keys, ...(isProfileKey(keys[0]) && expected) })}
           >
             Reset
           </Button>
@@ -218,11 +223,85 @@ export function GlobalSettingsSection() {
         <p role="alert" className="text-sm text-destructive">{error}</p>
       )}
       <LevelSettings level="global" settings={settings} update={update} />
+      <ManageTeams settings={settings} refetch={refetch} />
     </>
   );
 }
 
-type ProjectOverrides = { projectId: string; name: string; overrides: Overrides };
+function ManageTeams({ settings, refetch }: { settings: SettingsView; refetch: () => void }) {
+  const rpc = useRpc<typeof rpcContract>();
+  const [open, setOpen] = useState(false);
+  const [id, setId] = useState(settings.selections.global);
+  const [name, setName] = useState("");
+  const [deleting, setDeleting] = useState(false);
+  const [replacement, setReplacement] = useState("");
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const { teams, selections } = settings;
+  const team = teams.find(item => item.id === id);
+  const preview = useTeamPreview(settings, open && team ? id : "");
+  function choose(next: string) {
+    setId(next);
+    setDeleting(false);
+    setReplacement("");
+    setName("");
+    setError(null);
+  }
+  async function change(input: TeamChange) {
+    setPending(true);
+    try {
+      const result = await rpc.call("team_update", input);
+      choose(result.id);
+      refetch();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setPending(false);
+    }
+  }
+  if (!open) return <Button variant="ghost" size="sm" onClick={() => {
+    choose(selections.global);
+    setOpen(true);
+  }}>Manage teams</Button>;
+  const validation = teamNameSchema.safeParse(name);
+  const current = selections.global === id;
+  const others = teams.filter(item => item.id !== id);
+  return <fieldset disabled={pending} className="mt-3 min-w-0 space-y-2 rounded-md border p-3 text-sm">
+    <legend>Manage teams</legend>
+    <p>Save a copy of the global models ({teams.find(item => item.id === selections.global)?.name}). Editing a team changes it wherever it is used.</p>
+    <TeamSelect label="Edit team" teams={teams} value={id} onChange={choose} />
+    {!team ? <Button onClick={() => choose(selections.global)}>Return to global models</Button> : deleting ? <>
+      <p>Delete {team.name}? {others.length === 1
+        ? "This permanently clears all project and thread team selections. Role overrides are kept."
+        : "Projects and threads using it will inherit again and keep their role overrides."}</p>
+      {current && <TeamSelect label="Replacement" teams={others} value={replacement}
+        inherit="Choose a replacement" onChange={setReplacement} />}
+      <Button size="sm" disabled={current && !others.some(item => item.id === replacement)}
+        onClick={() => void change({ action: "delete", id, confirm: true, ...(current && { replacement }) })}>Confirm deletion</Button>
+      <Button size="sm" variant="ghost" onClick={() => choose(id)}>Cancel</Button>
+    </> : <>
+      <input className={controlClass} aria-label="Team name" placeholder="New name" value={name}
+        onChange={event => { setName(event.target.value); setError(null); }} />
+      {name && !validation.success && <p role="alert" className="text-destructive">{validation.error.issues[0].message}</p>}
+      <div className="flex flex-wrap gap-1">
+        <Button size="sm" disabled={!validation.success} onClick={() => void change({ action: "save", name })}>Save as new team</Button>
+        <Button size="sm" variant="ghost" disabled={!validation.success} onClick={() => void change({ action: "rename", id, name })}>Rename</Button>
+        {others.length > 0 && <Button size="sm" variant="ghost" onClick={() => setDeleting(true)}>Delete</Button>}
+      </div>
+      {preview.value ? <SettingsFields key={id} target={pickerTarget(settings)}
+        values={{ ...preview.value.values, review: "auto" }} issues={preview.value.issues}
+        runFields={["implement", "document", "investigate", "reviewer"]}
+        onChange={set => void change({ action: "edit", id, set, unset: [] })}
+        extra={keys => keys.some(key => preview.value!.values[key] !== "") &&
+          <Button variant="ghost" size="sm" onClick={() => void change({ action: "edit", id, set: {}, unset: keys })}>Reset</Button>} />
+        : <LoadStatus error={preview.error} retry={refetch} />}
+    </>}
+    {error && <p role="alert" className="text-destructive">{error}</p>}
+    <Button variant="ghost" size="sm" onClick={() => setOpen(false)}>Done</Button>
+  </fieldset>;
+}
+
+type ProjectOverrides = { projectId: string; name: string; overrides: Overrides; team?: string };
 
 function ResetProject({ project, refetch }: { project: ProjectOverrides; refetch: () => void }) {
   const rpc = useRpc<typeof rpcContract>();
@@ -237,6 +316,7 @@ function ResetProject({ project, refetch }: { project: ProjectOverrides; refetch
         level: "project",
         set: {},
         unset: Object.keys(project.overrides) as SettingKey[],
+        ...(project.team && { selection: null }),
       });
       refetch();
     } catch (cause) {
@@ -290,6 +370,7 @@ export function ProjectOverridesSection() {
           <div className="min-w-0">
             <p className="font-medium">{project.name}</p>
             <p className="truncate text-xs text-muted-foreground">
+              {project.team && `Team: ${project.team} `}
               {Object.entries(project.overrides)
                 .map(([key, value]) => `${key}=${String(value)}`)
                 .join(" · ")}

@@ -80,6 +80,8 @@ Choose **Delegate…** from the `+` menu to use your draft, a Markdown file, a t
 
 ## Change the defaults
 
+**Upgrading:** Existing model settings aren’t migrated. Choose your models again after updating. You can now save and reuse [teams](docs/guide.md#teams) across projects.
+
 [Automatic delegation](docs/guide.md#automatic-delegation) is off. Open **Settings → Installed plugins → Delegate** for all projects or the **Delegate** row in the thread context card for project or thread settings. The [user guide](docs/guide.md) covers review limits, landing options and the CLI.
 
 ## Licence

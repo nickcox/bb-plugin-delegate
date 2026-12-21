@@ -16,6 +16,16 @@ test("only forward commit history for runs that can land work", () => {
   assert.equal(runArguments({ ...saved, ...run }, run, "auto"), "");
 });
 
+test("only explicit run teams and complete visible picker choices reach the request", () => {
+  const run = { reviewProvider: "", reviewModel: "", reviewReasoning: "", model: "x", provider: "pi", reasoning: "high" };
+  assert.equal(runArguments(DEFAULT_SETTINGS, {}, "auto"), "");
+  assert.equal(runArguments(DEFAULT_SETTINGS, run, "investigate", "task", "taskmd", "Low cost"),
+    'team="Low cost" tracker=taskmd');
+  assert.equal(runArguments(DEFAULT_SETTINGS, run, "document", "composer", undefined, "Economy"),
+    "team=Economy reviewProvider=same reviewModel=same reviewReasoning=same");
+  assert.throws(() => runArguments(DEFAULT_SETTINGS, {}, "auto", "composer", undefined, "bad\nland=pr"));
+});
+
 const request = {
   source: "composer", kind: "auto", reference: "", instructions: "Check tests", settingsText: "",
 } as const;

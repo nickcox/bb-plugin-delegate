@@ -72,6 +72,8 @@ Keep the [user guide](docs/guide.md) and [bb listing](PLUGIN_OVERVIEW.md) consis
 | One project | Plugin key-value storage under `project:<project-id>` |
 | One thread | Thread plugin metadata in the `delegate` namespace under `settings` |
 
+The `global` record stores teams, the global selection and a selection generation alongside behaviour settings. Project and thread records store local model overrides under `profiles` and optional selections by team ID and generation. Returning to one team changes the generation so old selections never apply again. Legacy top-level model keys are ignored at all levels.
+
 The supervisor keeps its task records under `$BB_THREAD_STORAGE/delegate/<task>/`. These files are separate from saved settings and tracker data.
 
 ## SDK compatibility

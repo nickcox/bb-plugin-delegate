@@ -5,7 +5,7 @@ const bundle = require("node:path").resolve("node_modules/.picker-test/bundle.cj
 async function loadDialog() {
   await require("esbuild").build({
     stdin: {
-      contents: 'export { default as register } from "./app.tsx"; export * from "./run-dialog.tsx"; export { DEFAULT_SETTINGS } from "./settings.ts";',
+      contents: 'export { default as register } from "./app.tsx"; export * from "./run-dialog.tsx"; export { GlobalSettingsSection } from "./settings-surfaces.tsx"; export { DEFAULT_SETTINGS } from "./settings.ts";',
       resolveDir: process.cwd(),
     },
     bundle: true, platform: "node", format: "cjs", jsx: "automatic",
@@ -43,7 +43,8 @@ test("Markdown and task pickers in the run dialog", async t => {
   global.ResizeObserver = class { observe() {} disconnect() {} };
   const { screen, waitFor } = require("@testing-library/dom");
   const user = require("@testing-library/user-event").default.setup();
-  const { register, RunDialogOverlay, openRunDialog, DEFAULT_SETTINGS } = await loadDialog();
+  const { register, RunDialogOverlay, openRunDialog, DEFAULT_SETTINGS, GlobalSettingsSection } = await loadDialog();
+  const single = { teams: [{ id: 'default', name: 'Default' }], selections: { global: 'default', project: null, thread: null } };
   const sent = [];
   global.composer = {
     scope: { kind: "thread", threadId: "t" }, key: "c", selection: null, text: "draft", isEmpty: false,
@@ -52,7 +53,7 @@ test("Markdown and task pickers in the run dialog", async t => {
     async submit() { sent.push(this.draft.text); },
   };
   global.rpc = { call: async () => ({
-    environmentId: "e", threadId: "t", values: DEFAULT_SETTINGS,
+    ...single, environmentId: "e", threadId: "t", values: DEFAULT_SETTINGS,
     profiles: { implement: { issue: null }, document: { issue: null }, investigate: { issue: null }, review: { issue: null } },
   }) };
   const plan = "docs/One plan.md";
@@ -230,7 +231,7 @@ test("Markdown and task pickers in the run dialog", async t => {
       }
       const own = args.threadId ? thread : {};
       return { ...await original(), threadId: args.threadId ?? null, projectId: 'p',
-        levels: { global: DEFAULT_SETTINGS, project, thread: own },
+        levels: { global: DEFAULT_SETTINGS, project, thread: own }, projectValues: { ...DEFAULT_SETTINGS, ...project },
         profileIssues: { thread: {}, project: {} }, values: { ...DEFAULT_SETTINGS, ...project, ...own } };
     };
     const edit = async name => {
@@ -437,7 +438,7 @@ test("Markdown and task pickers in the run dialog", async t => {
   let listingSignal, checkSignal, pendingCheck;
   global.rpc.call = async (method, args) => {
     if (method === "settings_get") return {
-      environmentId: args.threadId ? "e" : null, threadId: args.threadId ?? null, projectId: args.projectId ?? "p",
+      ...single, environmentId: args.threadId ? "e" : null, threadId: args.threadId ?? null, projectId: args.projectId ?? "p",
       values: { ...DEFAULT_SETTINGS, tracker: savedTracker, trackerGuide },
       levels: { global: DEFAULT_SETTINGS, project: {}, thread: {} },
       profileIssues: { thread: {}, project: {} },
@@ -748,7 +749,7 @@ test("Markdown and task pickers in the run dialog", async t => {
     if (++loads === 2) throw Error("settings offline");
     if (loads === 3) await retry.promise;
     return {
-      threadId: "t", environmentId: "e", values: { ...DEFAULT_SETTINGS, ...profile },
+      ...single, threadId: "t", environmentId: "e", values: { ...DEFAULT_SETTINGS, ...profile },
       profiles: { document: { issue: null }, implement: { issue: null }, investigate: { issue: null }, review: { issue: null } },
     };
   };
@@ -811,4 +812,145 @@ test("Markdown and task pickers in the run dialog", async t => {
   }
   assert.equal(sent.length, beforeConversation + 1);
   assert.equal(sent.at(-1), composer.draft.text);
+
+  await t.test('manage, preview and select models through the real settings RPC', async t => {
+    const { createFakePluginHost, makeThreadResponse } = await import('@get-bb/plugin-sdk/testing');
+    const { default: plugin } = await import('../server.ts');
+    const { within } = require('@testing-library/dom');
+    const { bb, harness } = createFakePluginHost({ pluginId: 'delegate', sdk: {
+      threads: {
+        get: async () => makeThreadResponse({ id: 't', projectId: 'p', environmentId: 'e', providerId: 'pi' }),
+        getPluginMetadata: async () => null,
+        defaultExecutionOptions: async () => ({ model: 'astra', reasoningLevel: 'high' }),
+      },
+      providers: { models: async () => ({ providers: [{ id: 'pi', available: true }],
+        models: [{ model: 'astra' }, { model: 'sol' }], selectedOnlyModels: [] }) },
+    } });
+    await plugin(bb);
+    t.after(() => harness.lifecycle.dispose());
+    global.rpc.call = (method, input) => harness.behavior.callRpc(method, input);
+    const globalPage = () => root.render(require('react').createElement(GlobalSettingsSection));
+    const click = async name => user.click(await screen.findByRole('button', { name }));
+    const select = async (label, name) => user.selectOptions(await screen.findByLabelText(label), name);
+    const read = () => global.rpc.call('settings_get', {});
+    await global.rpc.call('settings_update', { level: 'global', set: { provider: 'pi', model: 'sol', reasoning: 'high' } });
+    globalPage();
+    await screen.findByText('Manage teams');
+    assert.equal(screen.queryByLabelText('Team'), null);
+    assert.equal(screen.queryByText('Default'), null);
+    await click('Manage teams');
+    assert.equal(screen.queryByText('Delete'), null);
+    const nameInput = screen.getByLabelText('Team name');
+    for (const [name, message] of [['-bad', /Start with a letter or number/], ['Inherit', /other than Inherit/],
+      ['x'.repeat(81), /at most 80 characters/]]) {
+      await user.type(nameInput, name);
+      assert.match(screen.getByRole('alert').textContent, message);
+      assert.ok(screen.getByText('Save as new team').disabled);
+      assert.ok(screen.getByText('Rename').disabled);
+      await user.clear(nameInput);
+    }
+    await user.type(nameInput, 'Economy');
+    await click('Save as new team');
+    await screen.findByLabelText('Team');
+    const id = (await read()).teams[1].id;
+    assert.equal(screen.getByLabelText('Team').value, 'default');
+    assert.equal(screen.getByLabelText('Edit team').value, id);
+    const manager = within(screen.getByRole('group', { name: 'Manage teams' }));
+    await user.click(await manager.findByText('Reset'));
+    await waitFor(() => assert.equal(manager.getAllByText("Supervisor's model").length, 4));
+    assert.equal((await read()).values.model, 'sol');
+    await user.type(screen.getByLabelText('Team name'), 'Budget');
+    await click('Rename');
+    await waitFor(() => assert.equal(screen.getByLabelText('Edit team').selectedOptions[0].text, 'Budget'));
+    await click('Done');
+    await select('Team', id);
+    await waitFor(() => assert.equal(screen.getByLabelText('Team').value, id));
+    composer.draft = empty;
+    render();
+    await waitFor(() => assert.equal(plus.disabled(composer), false));
+    openRunDialog(composer);
+    await select('Team', 'default');
+    await screen.findByText('Confirm model');
+    await click("Use the supervisor thread's own model");
+    await select('Team', id);
+    await screen.findByText('Reset');
+    await select('Team', 'default');
+    await screen.findByText('Reset');
+    assert.equal(screen.queryByText('Confirm model'), null);
+    await click('Reset');
+    await screen.findByText('Confirm model');
+    await click('Edit defaults for this project');
+    const dialog = within(await screen.findByRole('dialog', { name: 'Delegate settings' }));
+    await user.selectOptions(dialog.getByLabelText('Team'), 'default');
+    await waitFor(() => assert.equal(dialog.getByLabelText('Team').value, 'default'));
+    await user.click(await dialog.findByLabelText("Use the supervisor thread's own model"));
+    await dialog.findByText('Reset');
+    await user.keyboard('{Escape}');
+    await waitFor(() => assert.equal(screen.queryByRole('dialog', { name: 'Delegate settings' }), null));
+    await screen.findByText('Confirm model');
+    await send();
+    await waitFor(() => assert.equal(sent.at(-1), '/delegate team=Default task=conversation'));
+    await waitFor(() => assert.equal(screen.queryByRole('dialog'), null));
+    globalPage();
+    await click('Manage teams');
+    await click('Delete');
+    assert.ok(screen.getByText('Confirm deletion').disabled);
+    assert.ok(screen.getByText(/permanently clears all project and thread team selections. Role overrides are kept/));
+    await select('Replacement', 'default');
+    await click('Confirm deletion');
+    await waitFor(() => assert.equal(screen.queryByLabelText('Team'), null));
+    await click('Done');
+    composer.draft = empty;
+    render();
+    await waitFor(() => assert.equal(plus.disabled(composer), false));
+    openRunDialog(composer);
+    await screen.findByLabelText('Kind');
+    assert.equal(screen.queryByLabelText('Team'), null);
+    assert.equal(screen.queryByText('Confirm model'), null);
+    await send();
+    await waitFor(() => assert.equal(sent.at(-1), '/delegate task=conversation'));
+    await waitFor(() => assert.equal(screen.queryByRole('dialog'), null));
+    const copy = await global.rpc.call('team_update', { action: 'save', name: 'Temporary' });
+    composer.draft = empty;
+    openRunDialog(composer);
+    await select('Team', copy.id);
+    await screen.findByText('Confirm model');
+    await global.rpc.call('team_update', { action: 'delete', id: copy.id, confirm: true });
+    global.refreshSettings();
+    await screen.findByText('Clear selection');
+    assert.ok(disabled());
+    await click('Clear selection');
+    assert.equal(screen.queryByLabelText('Team'), null);
+    assert.equal(screen.queryByText('Confirm model'), null);
+    await send();
+    await waitFor(() => assert.equal(screen.queryByRole('dialog'), null));
+    assert.equal(sent.at(-1), '/delegate task=conversation');
+
+    // If the selected team survives, restore the project's supervisor choice
+    // and reviewer warning, but retain a run-only Document override.
+    await global.rpc.call('settings_update', { level: 'project', projectId: 'p', set: { reviewModel: 'invalid' } });
+    const survivor = await global.rpc.call('team_update', { action: 'save', name: 'Survivor' });
+    await global.rpc.call('team_update', { action: 'edit', id: survivor.id, unset: [], set: {
+      documentProvider: 'pi', documentModel: 'sol', documentReasoning: 'high',
+    } });
+    composer.draft = empty;
+    openRunDialog(composer);
+    await select('Team', survivor.id);
+    await waitFor(() => assert.equal(screen.getAllByText('Confirm model').length, 2));
+    await user.click(screen.getAllByLabelText("Use the supervisor thread's own model")[1]);
+    assert.equal(screen.queryByRole('alert'), null);
+    await global.rpc.call('team_update', { action: 'delete', id: 'default', replacement: survivor.id, confirm: true });
+    global.refreshSettings();
+    await screen.findByText(/Choose a provider, model and reasoning level/);
+    assert.equal(screen.queryByLabelText('Team'), null);
+    assert.equal(screen.queryByText('Confirm model'), null);
+    assert.ok(screen.getByText('Reset'));
+    await global.rpc.call('team_update', { action: 'save', name: 'Another' });
+    global.refreshSettings();
+    assert.equal((await screen.findByLabelText('Team')).value, '');
+    assert.equal(screen.queryByText('Confirm model'), null);
+    await send();
+    await waitFor(() => assert.equal(screen.queryByRole('dialog'), null));
+    assert.equal(sent.at(-1), '/delegate documentProvider=same documentModel=same documentReasoning=same task=conversation');
+  });
 });

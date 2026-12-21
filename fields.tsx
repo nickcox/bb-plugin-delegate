@@ -146,6 +146,22 @@ export function Select<Value extends string>({
   );
 }
 
+export function TeamSelect({ teams, value, onChange, inherit, label = "Team" }: {
+  teams: SettingsView["teams"];
+  value: string;
+  onChange: (id: string) => void;
+  inherit?: string;
+  label?: string;
+}) {
+  return <Field label={label}>
+    <select aria-label={label} className={cn(controlClass, "min-w-0 max-w-full truncate")}
+      value={value} onChange={event => onChange(event.target.value)}>
+      {inherit && <option value="">{inherit}</option>}
+      {teams.map(team => <option key={team.id} value={team.id}>{team.name}</option>)}
+    </select>
+  </Field>;
+}
+
 /** A whole-number input that ignores values outside `min`–`max`. */
 function WholeNumberInput({
   label,
@@ -214,7 +230,6 @@ function TrackerGuideInput({
 type Editing = (role: ProfileRole, editing: boolean) => void;
 
 function ProfilePicker({
-  runOnly,
   target,
   onEditing,
   role,
@@ -224,7 +239,6 @@ function ProfilePicker({
   issue,
 }: {
   role: ProfileRole;
-  runOnly: boolean;
   target: ReturnType<typeof pickerTarget>;
   onEditing?: Editing;
   values: DelegateSettings;
@@ -249,11 +263,6 @@ function ProfilePicker({
   }, [editing, role, onEditing]);
   const keys = PROFILE_KEYS[role];
   const set = (provider: string, model: string, reasoning: string) => {
-    if (
-      !runOnly && provider === values[keys.provider] &&
-      model === values[keys.model] &&
-      reasoning === values[keys.reasoning]
-    ) return;
     onChange({
       [keys.provider]: provider,
       [keys.model]: model,
@@ -291,7 +300,12 @@ function ProfilePicker({
       size="sm"
       className="h-7 px-2 text-xs"
       aria-label="Use the supervisor thread's own model"
-      onClick={() => set("", "", "")}
+      onClick={() => {
+        request.current++;
+        setDraft(null);
+        setChecking(false);
+        set("", "", "");
+      }}
     >
       Use supervisor's model
     </Button>
@@ -354,6 +368,7 @@ function ProfilePicker({
       />
       {draft === null ? useSupervisorModel : (
         <>
+          {usesThread && useSupervisorModel}
           {error && <span role="alert" className="text-xs text-destructive">{error}</span>}
           <Button variant="ghost" size="sm" onClick={() => {
             request.current++;
@@ -427,7 +442,11 @@ export function SettingsFields({
   issues,
   composerSelection,
   hasOverride,
+  modelControls,
+  modelsReady = true,
 }: {
+  modelControls?: ReactNode;
+  modelsReady?: boolean;
   values: DelegateSettings;
   onChange: (set: Overrides) => void;
   target: ReturnType<typeof pickerTarget>;
@@ -460,7 +479,6 @@ export function SettingsFields({
         <ProfilePicker
           key={JSON.stringify([target, role, ...profileKeys(role).map((key) => values[key])])}
           target={target}
-          runOnly={runFields !== undefined}
           onEditing={onEditing}
           role={role}
           values={values}
@@ -615,7 +633,8 @@ export function SettingsFields({
             <div className={runFields === undefined
               ? "divide-y divide-border"
               : title === "Models" ? "grid grid-cols-1" : "grid gap-x-8 @2xl:grid-cols-2"}>
-              {renderFields(visible)}
+              {title === "Models" && modelControls}
+              {(title !== "Models" || modelsReady) && renderFields(visible)}
             </div>
           </section>
         );

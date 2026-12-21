@@ -2,6 +2,9 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   DEFAULT_SETTINGS,
+  DEFAULT_TEAMS,
+  teamsSchema,
+  storedTeamsSchema,
   applyOverrides,
   buildDelegateArguments,
   buildDelegateMessage,
@@ -56,6 +59,40 @@ test("a thread value beats a project value, which beats the value for all projec
   assert.equal(resolved.sources.land, "project");
   assert.equal(resolved.values.model, "gpt-6.2-sol");
   assert.equal(resolved.sources.model, "global");
+});
+
+test("a selection supplies all roles before local overrides, never behaviour", () => {
+  const team = { id: "a", name: "A", profiles: { model: "team", provider: "pi", reasoning: "high" } };
+  const levels = {
+    global: CONFIGURED,
+    project: { reviewProvider: "pi", model: "project", passes: 2 },
+    thread: { reasoning: "low" },
+  };
+  const project = resolveSettings(levels, { project: team });
+  assert.equal(project.values.model, "project");
+  assert.equal(project.values.reasoning, "low");
+  assert.equal(project.values.investigateModel, "");
+  const thread = resolveSettings(levels, { project: team, thread: team });
+  assert.equal(thread.values.reviewProvider, "");
+  assert.equal(thread.values.model, "team");
+  assert.equal(thread.sources.model, "thread");
+  assert.equal(thread.values.reasoning, "low");
+  assert.equal(thread.values.passes, 2);
+  assert.equal(thread.values.delegation, "prefer");
+});
+
+test("stored teams require unique names, IDs, a global selection and only profile settings", () => {
+  const team = DEFAULT_TEAMS.items[0];
+  for (const extra of [{ ...team, id: "b", name: " default " }, { ...team, name: "B" },
+    { id: "b", name: "B", profiles: { land: "pr" } }, { id: "b", name: "B", profiles: { model: 1 } }]) {
+    for (const schema of [teamsSchema, storedTeamsSchema]) {
+      assert.equal(schema.safeParse({ ...DEFAULT_TEAMS, items: [team, extra] }).success, false);
+    }
+  }
+  for (const schema of [teamsSchema, storedTeamsSchema]) {
+    assert.equal(schema.safeParse({ ...DEFAULT_TEAMS, global: "gone" }).success, false);
+    assert.equal(schema.safeParse({ ...DEFAULT_TEAMS, items: [{ ...team, profiles: null }] }).success, false);
+  }
 });
 
 test("stored overrides keep valid values and drop invalid ones", () => {

@@ -178,7 +178,7 @@ After an interruption, the supervisor compares those records with thread history
 
 ## Settings
 
-For each key, a one-run choice takes precedence over the thread setting, then the project setting, then the value for all projects. The plugin default applies if you haven’t set a value. The supervisor reads settings before planning and again before starting each child.
+For each behaviour setting, a one-run choice takes precedence over the thread setting, then the project setting, then the value for all projects. The plugin default applies if you haven’t set a value. The supervisor reads settings before planning and again before starting each child.
 
 - **Settings → Installed plugins → Delegate** sets values for all projects. Reset restores the plugin default. **Projects with their own values** lists project overrides and lets you remove them.
 - In the **Delegate** run dialog, select **thread** or **project** to edit saved defaults. A new thread with a selected project offers only **project**. Close settings to return to the run. Saved defaults apply to fields you haven’t changed for this run. Thread values still take precedence over project values.
@@ -206,6 +206,8 @@ The policy gives instructions only to top-level threads that aren’t forks. It 
 
 ### Models and reasoning
 
+Each child initially uses the supervisor’s provider, model and reasoning level. **Upgrading:** Delegate does not migrate existing model settings. Choose your models again after updating. Other settings are unchanged.
+
 All profile keys default to empty. Each accepts a name of up to 120 characters or an empty value (`same` in the CLI).
 
 | Role | Provider | Model | Reasoning level |
@@ -221,12 +223,22 @@ Leave the reasoning level blank only if bb confirms the model has no selectable 
 
 For one run, selecting a role’s profile in the dialog supplies all three values, even those that match saved settings. A conversational request overrides only the keys you specify. For example, if you name only an investigator model, the supervisor checks whether the existing provider and reasoning settings work with it. Neither method changes saved settings.
 
+### Teams
+
+To reuse different combinations of models, open **Settings → Installed plugins → Delegate → Manage teams**. Enter a unique name and choose **Save as new team**. This copies all four global profiles, including **Use supervisor’s model** choices. Edit the copy under **Edit team** without selecting it for use. Names ignore case and can contain up to 80 letters, numbers, spaces, dots, underscores or hyphens. Start with a letter or number. `Inherit` is reserved.
+
+With more than one team, **Models** offers a selector. Global edits change the selected team everywhere. Projects, threads and runs can inherit or select a team. Changes to individual roles at these levels apply only there. Switching teams keeps these overrides. **Reset** removes a local override, while **Use supervisor’s model** explicitly selects the supervisor’s profile. Within a team, **Reset** restores the supervisor’s profile.
+
+The most specific selection (run, thread, project, then global) supplies all four models. Delegate ignores broader role overrides, then applies overrides from the selected level through to the run. For example, if the project overrides Economy’s reviewer, `/delegate team=Economy review=independent Add an import test` uses Economy’s own reviewer even when Economy is already the global choice. Review policy, landing and tracker permissions are separate.
+
+Renaming a team keeps its selections. To delete the global team, choose a replacement and confirm. Projects and threads using a deleted team inherit again. With one team left, all project and thread selections are cleared permanently, but role overrides remain. You can rename or delete Default like any other team. You cannot delete the last team.
+
 ## CLI
 
 Run these settings commands from a bb thread to use that thread and its project. `--project` alone targets the project without the calling thread’s overrides. Use `--thread` to select another thread. In the syntax below, replace angle brackets and their contents, and omit optional arguments in square brackets if you don’t need them.
 
 ```text
-bb delegate settings [--thread <id>] [--project <id>] [--json] [--override <key=value>]...
+bb delegate settings [--thread <id>] [--project <id>] [--json] [--team <name>] [--override <key=value>]...
 bb delegate set <key> <value> --level <thread|project|global> [--thread <id>] [--project <id>] [--json]
 bb delegate unset <key> --level <thread|project|global> [--thread <id>] [--project <id>] [--json]
 ```
@@ -238,6 +250,18 @@ bb delegate settings --json
 bb delegate set tracker taskmd --level project
 bb delegate unset tracker --level project
 ```
+
+To copy the global profiles, select the copy globally and for this thread, return the thread to inheritance and preview an explicit one-run choice:
+
+```sh
+bb delegate team save Economy
+bb delegate set team Economy --level global
+bb delegate set team Economy --level thread
+bb delegate unset team --level thread
+bb delegate settings --json --team Economy
+```
+
+`--team` requires `--json`. It previews the team in `profiles` without changing saved settings. You can also request a team in conversation, for example “delegate this using the Economy team”. Only for an explicit one-run choice, use the returned `teamId` as `--team-id <id>` on every spawn, including reviews. The ID survives renames. Each spawn uses the team’s latest models, then applies the requested role overrides. Edits don’t change running children. An unknown name or deleted ID stops the run.
 
 `set` rejects unknown provider IDs but saves one key at a time, even if the profile is incomplete or the model doesn’t match the provider. It reports the issue so you can correct the other keys. `unset` removes the override or restores the default at `global` level.
 
@@ -257,7 +281,7 @@ bb delegate settings --json --override provider=pi --override model="<model-id>"
 
 Only the [profile keys](#models-and-reasoning) are valid with `--override`. The supervisor applies other request settings separately. A partial override of an inherited profile keeps the supervisor’s remaining defaults. `same` clears one key. Clear all three to restore inheritance. For a one-run model known to have no selectable levels, include `--override reasoning=same` alongside its provider and model to clear any previous level. Use `documentReasoning`, `investigateReasoning` or `reviewReasoning` for the other roles.
 
-`profiles.implement`, `profiles.document`, `profiles.investigate` and `profiles.review` show the effective `provider`, `model`, `reasoning`, `sameAsThread` and `issue` (`null` if there’s no warning). An inherited reasoning level is empty for a model known to have no choices. `values`, `levels` and `profileIssues` still describe saved settings. Even with `issue: null`, `spawn` still checks which reasoning levels the model supports.
+`profiles.implement`, `profiles.document`, `profiles.investigate` and `profiles.review` show the effective `provider`, `model`, `reasoning`, `sameAsThread` and `issue` (`null` if there’s no warning). An inherited reasoning level is empty for a model known to have no choices. `profiles` includes choices from `--team` and `--override`. `values`, `sources`, `summary`, `levels` and `profileIssues` still describe saved settings. Even with `issue: null`, `spawn` still checks which reasoning levels the model supports.
 
 ### Spawn a child
 
@@ -276,7 +300,7 @@ bb delegate spawn --role review --environment "<environment-id>" \
   --title "Review: <task>" --prompt "$(cat "$review_brief")"
 ```
 
-Selecting a profile in the run picker sends its provider, model and reasoning together, even if they match saved settings. Roles you leave untouched or hide use saved settings. For a request in conversation, pass only the requested profile keys for that role and run. Give a nonblank reason for overrides. For example, for “delegate an investigation for me using Opus 5.5”:
+Selecting a profile in the run picker sends its provider, model and reasoning together, even if they match saved settings. Roles you leave untouched or hide use the run’s selected team or, if none, saved settings. For a request in conversation, pass only the requested profile keys for that role and run. Give a nonblank reason for overrides. For example, for “delegate an investigation for me using Opus 5.5”:
 
 ```sh
 bb delegate spawn --role investigate --machine "<machine-id>" --base-branch "<base-ref>" \

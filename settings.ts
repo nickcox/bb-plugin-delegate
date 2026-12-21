@@ -6,7 +6,7 @@
 import { z } from "zod";
 
 // The unprefixed implementer keys predate task kinds and keep their names so
-// stored values and existing `/delegate` requests stay valid.
+// existing `/delegate` requests stay valid.
 export const SETTING_KEYS = [
   "delegation",
   "provider",
@@ -197,6 +197,53 @@ export const LEVEL_LABELS: Record<Level, string> = {
   thread: "this thread",
 };
 
+export const teamNameSchema = z.string().trim().min(1, "Enter a team name.")
+  .max(80, "Use at most 80 characters for the team name.")
+  .regex(/^[\p{L}\p{N}][\p{L}\p{N} ._-]*$/u, "Start with a letter or number and use letters, numbers, spaces, dots, underscores or hyphens.")
+  .refine(name => name.toLowerCase() !== "inherit", "Choose a name other than Inherit.");
+
+export const profileOverridesSchema = overridesSchema.refine(
+  values => Object.keys(values).every(key => isProfileKey(key as SettingKey)),
+  "Only model settings belong to a team.",
+);
+export const teamSchema = z.object({
+  id: z.string().min(1), name: teamNameSchema, profiles: profileOverridesSchema,
+}).strict();
+export type Team = z.infer<typeof teamSchema>;
+export const teamsSchema = z.object({
+  global: z.string(),
+  // Thread metadata cannot be cleared in bulk. A new generation permanently
+  // invalidates even selections of the surviving team.
+  generation: z.string().min(1),
+  items: z.array(teamSchema).min(1),
+}).strict().refine(({ items, global }) => items.some(team => team.id === global) &&
+  new Set(items.map(team => team.id)).size === items.length &&
+  new Set(items.map(team => team.name.toLowerCase())).size === items.length,
+  "Check the global selection and unique team IDs and names.");
+// A newer version may have saved extra profile keys. Strip only unknown keys
+// on read, keeping the checks on known values and the team list itself.
+export const storedTeamsSchema = teamsSchema.safeExtend({
+  items: z.array(teamSchema.extend({
+    profiles: settingsSchema.partial().pipe(profileOverridesSchema),
+  })).min(1),
+});
+export type Teams = z.infer<typeof teamsSchema>;
+export const DEFAULT_TEAMS: Teams = {
+  global: "default", generation: "initial", items: [{ id: "default", name: "Default", profiles: {} }],
+};
+
+export function splitSettings(values: Overrides) {
+  const profiles: Overrides = {};
+  const behaviour = { ...values };
+  for (const keys of Object.values(PROFILE_KEYS)) {
+    for (const key of Object.values(keys)) {
+      if (values[key] !== undefined) profiles[key] = values[key];
+      delete behaviour[key];
+    }
+  }
+  return { profiles, behaviour };
+}
+
 export interface ResolvedSettings {
   values: DelegateSettings;
   /** The level each value came from. */
@@ -211,14 +258,17 @@ export function resolveSettings(levels: {
   global: DelegateSettings;
   project: Overrides;
   thread: Overrides;
-}): ResolvedSettings {
+}, selections: Partial<Record<"project" | "thread", Team>> = {}): ResolvedSettings {
   const values = { ...levels.global };
   const sources = Object.fromEntries(
     SETTING_KEYS.map((key) => [key, "global"]),
   ) as Record<SettingKey, Level>;
   for (const level of ["project", "thread"] as const) {
+    const team = selections[level];
     for (const key of SETTING_KEYS) {
-      const value = levels[level][key];
+      // An explicit selection replaces every broader profile, even when
+      // the selected team is the one this level would otherwise inherit.
+      const value = levels[level][key] ?? (team && isProfileKey(key) ? team.profiles[key] ?? "" : undefined);
       if (value === undefined) continue;
       (values as Record<SettingKey, unknown>)[key] = value;
       sources[key] = level;
@@ -360,8 +410,9 @@ export function buildDelegateArguments(
   resolved: DelegateSettings,
   run: Overrides,
   task: string,
+  team?: string,
 ): string {
-  const parts: string[] = [];
+  const parts: string[] = team === undefined ? [] : [`team=${quoteValue(teamNameSchema.parse(team))}`];
   // The picker supplies all three keys, including empty values. Saved
   // settings may change before the supervisor starts the child.
   const selected = new Set<SettingKey>();

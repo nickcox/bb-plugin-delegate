@@ -7,8 +7,29 @@ import { latestResult } from "./latest-result.ts";
 export type Target = { threadId?: string; projectId?: string };
 export type Update = (
   level: Level,
-  change: { set?: Overrides; unset?: SettingKey[] },
+  change: { set?: Overrides; unset?: SettingKey[]; selection?: string | null; expectedGlobal?: string },
 ) => Promise<void>;
+
+// Only an explicit run selection or the team editor needs a second preview.
+// A saved settings refresh invalidates both the profiles and their warnings.
+export function useTeamPreview(settings: SettingsView | null, id: string) {
+  const rpc = useRpc<typeof rpcContract>();
+  const result = useMemo(() => latestResult<NonNullable<SettingsView["preview"]>>(), [settings, id]);
+  const snapshot = useSyncExternalStore(result.subscribe, result.getSnapshot);
+  useEffect(() => {
+    if (!settings || !id) return;
+    void result.request(async () => {
+      const { preview } = await rpc.call("settings_get", {
+        ...(settings.threadId && { threadId: settings.threadId }),
+        ...(settings.projectId && { projectId: settings.projectId }),
+        previewId: id,
+      });
+      if (!preview) throw new Error("The selected team no longer exists.");
+      return preview;
+    });
+  }, [settings, id, rpc, result]);
+  return snapshot;
+}
 
 /** The settings for a target (no ids for global), refreshed after any change. */
 export function useDelegateSettings(target: Target | null, { waitForRefresh = false } = {}) {
@@ -42,6 +63,8 @@ export function useDelegateSettings(target: Target | null, { waitForRefresh = fa
       // Let the server reject a thread that has changed projects since loading.
       ...(settings?.projectId && { projectId: settings.projectId }),
       level,
+      ...(change.selection !== undefined && { selection: change.selection }),
+      ...(change.expectedGlobal && { expectedGlobal: change.expectedGlobal }),
       set: change.set ?? {},
       unset: change.unset ?? [],
     }), waitForRefresh ? refetch : undefined),

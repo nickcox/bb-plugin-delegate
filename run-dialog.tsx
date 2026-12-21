@@ -5,6 +5,8 @@ import { MarkdownPicker } from "./markdown-picker.tsx";
 import { TaskPicker, useTaskPicker } from "./task-picker.tsx";
 import {
   KIND_VALUES,
+  applyOverrides,
+  isProfileKey,
   TASK_SOURCES,
   checkDelegateRequest,
   pickerTarget,
@@ -25,7 +27,7 @@ import {
 import { Icon } from "@/components/ui/icon";
 import { cn } from "@/lib/utils";
 import { SettingsDialog } from "./settings-surfaces.tsx";
-import { type Target, type Update, useDelegateSettings } from "./use-delegate-settings.ts";
+import { type Target, type Update, useDelegateSettings, useTeamPreview } from "./use-delegate-settings.ts";
 import {
   ICON,
   LoadStatus,
@@ -34,6 +36,7 @@ import {
   Select,
   profileKeys,
   SettingsFields,
+  TeamSelect,
 } from "./fields.tsx";
 
 const KIND_LABELS: Record<TaskKind, string> = {
@@ -235,6 +238,11 @@ function DelegateForm({ dialog, composer, onClose }: {
     (source) => !(isNewThread && source === "conversation"),
   );
   const [run, setRun] = useState<Overrides>({});
+  const [teamId, setTeamId] = useState("");
+  // Resume inheritance only if the selected team survived. A deleted
+  // selection must still block submission until the user clears it.
+  if (teamId && settings?.teams.length === 1 && settings.teams[0].id === teamId) setTeamId("");
+  const preview = useTeamPreview(settings, teamId);
   const [kind, setKind] = useState<TaskKind>("auto");
   const [source, setSource] = useState<TaskSource>(defaultSource(composer));
   const sdk = useSdk();
@@ -253,7 +261,7 @@ function DelegateForm({ dialog, composer, onClose }: {
   // Watch draft changes only during validation. sendDelegate replaces the draft
   // itself and checks for subsequent edits while waiting for the editor.
   useLayoutEffect(() => () => checking.current?.abort(),
-    [workspace, source, fileInput, task.value, task.selection, instructions, kind, run, settings, error, editing, composer.draft]);
+    [workspace, source, fileInput, task.value, task.selection, instructions, kind, run, teamId, settings, error, editing, composer.draft]);
   const link = (level: "thread" | "project") => (
     <button type="button" aria-haspopup="dialog" aria-label={`Edit defaults for this ${level}`}
       disabled={sending || editing.length > 0}
@@ -286,7 +294,13 @@ function DelegateForm({ dialog, composer, onClose }: {
   const sourceProblem = source === "task"
     ? trackerProblem(run.tracker ?? settings.values.tracker, settings.values.trackerGuide)
     : source === "file" && "unavailable" in workspace ? workspace.hint : null;
-  const problem = sourceProblem ?? checkDelegateRequest({
+  const { teams, selections } = settings;
+  const team = teams.find(item => item.id === teamId);
+  const inherited = selections.thread ?? selections.project ?? selections.global;
+  const teamProblem = !teamId ? null : !team ? "The selected team was deleted. Clear the selection or choose another team."
+    : preview.error ?? (preview.value ? null : "Checking models…");
+  const saved = preview.value?.values ?? settings.values;
+  const problem = teamProblem ?? sourceProblem ?? checkDelegateRequest({
     source,
     reference,
     draft: composer.text,
@@ -294,9 +308,9 @@ function DelegateForm({ dialog, composer, onClose }: {
     ? "Choose a file or enter a workspace-relative .md or .markdown path." : null);
 
   const savedIssue = (role: ProfileRole) =>
-    profileKeys(role).some((key) => run[key] !== undefined && run[key] !== settings.values[key])
+    profileKeys(role).some((key) => run[key] !== undefined && run[key] !== saved[key])
       ? null
-      : settings.profiles[role].issue;
+      : preview.value ? preview.value.issues[role] : settings.profiles[role].issue;
 
   const send = async () => {
     if (editor?.open || pending || composer.isRunning || sending || problem || !isCurrent() || openRunDialogTarget !== dialog) return;
@@ -315,7 +329,7 @@ function DelegateForm({ dialog, composer, onClose }: {
       const current = targetForComposer(composer);
       if (!current || current.threadId !== target.threadId || current.projectId !== target.projectId) return;
       await sendFromComposer(composer, {
-        settingsText: runArguments(settings.values, run, kind, source, task.selectedTracker),
+        settingsText: runArguments(saved, run, kind, source, task.selectedTracker, team?.name),
         kind,
         source,
         reference,
@@ -390,7 +404,16 @@ function DelegateForm({ dialog, composer, onClose }: {
         <SettingsFields
           target={pickerTarget(settings)}
           onEditing={onEditing}
-          values={{ ...settings.values, ...run }}
+          key={teamId}
+          modelsReady={!teamProblem}
+          modelControls={<>
+            {teams.length > 1 && <TeamSelect teams={teams} value={teamId}
+              inherit={`Inherit (${teams.find(item => item.id === inherited)?.name})`} onChange={setTeamId} />}
+            {teamId && (!team || preview.error) && <Button size="sm" variant="ghost" onClick={() => setTeamId("")}>Clear selection</Button>}
+          </>}
+          values={{ ...saved, ...run }}
+          extra={keys => isProfileKey(keys[0]) && keys.some(key => run[key] !== undefined) &&
+            <Button size="sm" variant="ghost" onClick={() => setRun(current => applyOverrides(current, { unset: keys }))}>Reset</Button>}
           issues={{
             implement: savedIssue("implement"),
             document: savedIssue("document"),
