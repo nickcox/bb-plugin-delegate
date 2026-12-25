@@ -359,8 +359,10 @@ function ProfilePicker({
         }
         disabled={checking}
         onChange={(next) => {
-          if (draft === null) void choose(next);
-          else {
+          // BB selects a default model when switching providers. Let the user confirm it first.
+          if (draft === null && next.providerId === values[keys.provider]) {
+            void choose(next);
+          } else {
             setError(null);
             setDraft(next);
           }

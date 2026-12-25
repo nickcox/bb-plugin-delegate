@@ -5,7 +5,7 @@ const bundle = require("node:path").resolve("node_modules/.picker-test/bundle.cj
 async function loadDialog() {
   await require("esbuild").build({
     stdin: {
-      contents: 'export { default as register } from "./app.tsx"; export * from "./run-dialog.tsx"; export { GlobalSettingsSection } from "./settings-surfaces.tsx"; export { DEFAULT_SETTINGS } from "./settings.ts";',
+      contents: 'export { SettingsFields } from "./fields.tsx"; export { default as register } from "./app.tsx"; export * from "./run-dialog.tsx"; export { GlobalSettingsSection } from "./settings-surfaces.tsx"; export { DEFAULT_SETTINGS } from "./settings.ts";',
       resolveDir: process.cwd(),
     },
     bundle: true, platform: "node", format: "cjs", jsx: "automatic",
@@ -20,8 +20,14 @@ async function loadDialog() {
           experimental_useSidebarThreads = () => ({ status: 'ready', threads: global.sidebar }),
           useSdk = () => global.sdk, useRpc = () => global.rpc,
           useRealtime = (_, refresh) => { global.refreshSettings = refresh; },
-          experimental_Icon = () => null, experimental_ProviderModelPicker = ({ value, onChange }) =>
-            require('react').createElement('button', { onClick: () => onChange(value) }, 'Confirm model');
+          experimental_Icon = () => null, experimental_ProviderModelPicker = ({ value, onChange, disabled }) => {
+            const React = require('react');
+            React.useLayoutEffect(() => { if (disabled) global.pickerTest?.onDisable(); }, [disabled]);
+            return React.createElement('button', {
+              disabled, 'data-selection': JSON.stringify(value),
+              onClick: () => onChange(global.pickerTest?.next ?? value),
+            }, 'Confirm model');
+          };
       ` }));
     } }],
   });
@@ -43,7 +49,7 @@ test("Markdown and task pickers in the run dialog", async t => {
   global.ResizeObserver = class { observe() {} disconnect() {} };
   const { screen, waitFor } = require("@testing-library/dom");
   const user = require("@testing-library/user-event").default.setup();
-  const { register, RunDialogOverlay, openRunDialog, DEFAULT_SETTINGS, GlobalSettingsSection } = await loadDialog();
+  const { SettingsFields, register, RunDialogOverlay, openRunDialog, DEFAULT_SETTINGS, GlobalSettingsSection } = await loadDialog();
   const single = { teams: [{ id: 'default', name: 'Default' }], selections: { global: 'default', project: null, thread: null } };
   const sent = [];
   global.composer = {
@@ -85,6 +91,60 @@ test("Markdown and task pickers in the run dialog", async t => {
   register({ slots: new Proxy({}, { get: () => () => {} }), composer: { customize: config => { controls = config; } } });
   const plus = controls.plusMenu[0], quick = controls.sendMenu[0];
   const render = () => require('react-dom').flushSync(() => root.render(require('react').createElement(RunDialogOverlay)));
+  await t.test('provider defaults stay editable until Save, while same-provider edits apply immediately', async t => {
+    const rpc = global.rpc;
+    t.after(() => {
+      require('react-dom').flushSync(() => root.render(null));
+      global.rpc = rpc;
+      delete global.pickerTest;
+    });
+    const checks = [], writes = [];
+    let disabled = false;
+    global.pickerTest = { onDisable() { disabled = true; } };
+    global.rpc = { async call(method, { provider, model, reasoning }) {
+      assert.equal(method, 'profile_pick');
+      checks.push({ provider, model, reasoning });
+      return { provider, model, reasoning, issue: null };
+    } };
+    const original = { provider: 'pi', model: 'first', reasoning: 'high' };
+    let values = { ...DEFAULT_SETTINGS, ...original };
+    const draw = () => root.render(require('react').createElement(SettingsFields, {
+      values, target: { input: {} }, issues: { implement: null }, runFields: ['implement'],
+      onChange(set) { writes.push(set); values = { ...values, ...set }; draw(); },
+    }));
+    require('react-dom').flushSync(draw);
+    const picker = () => screen.getByText('Confirm model');
+    const selection = ({ provider, model, reasoning }) => ({ providerId: provider, model, reasoningLevel: reasoning });
+    const pick = async profile => {
+      global.pickerTest.next = selection(profile);
+      await user.click(picker());
+    };
+    const automatic = { provider: 'codex', model: 'default', reasoning: 'medium' };
+    const final = { ...automatic, model: 'chosen', reasoning: 'high' };
+    const opened = picker();
+    for (const action of ['Cancel', 'Save']) {
+      for (const profile of [automatic, final]) {
+        await pick(profile);
+        assert.equal(disabled, false, 'disabling the picker closes it');
+        assert.ok(picker() === opened, 'remounting the picker closes it');
+        assert.deepEqual(JSON.parse(picker().dataset.selection), selection(profile));
+        assert.deepEqual(checks, []);
+        assert.deepEqual(writes, []);
+      }
+      await user.click(screen.getByText(action));
+      if (action === 'Cancel') assert.deepEqual(JSON.parse(picker().dataset.selection), selection(original));
+    }
+    const expected = [final];
+    assert.deepEqual(checks, expected);
+    assert.deepEqual(writes, expected);
+    const model = { ...final, model: 'other' };
+    for (const profile of [model, { ...model, reasoning: 'low' }]) {
+      await pick(profile);
+      expected.push(profile);
+      assert.deepEqual(checks, expected);
+      assert.deepEqual(writes, expected);
+    }
+  });
   await t.test('composer actions require a confirmed parentless thread or a resolved new project', async t => {
     const composer = global.composer;
     const { get } = global.sdk.threads;
