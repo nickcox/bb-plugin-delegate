@@ -28,14 +28,6 @@ bb plugin list
 
 `^0.5.0` tracks compatible `0.5.x` releases. To pin exactly `v0.5.0`, replace `@^0.5.0` with `@v0.5.0`. A bare URL tracks the default branch. Verify the source and commit with `source` and the running version with `list`.
 
-If you installed Delegate with `^0.4.0`, you won’t receive `0.5.x` automatically. **Your Delegate model settings won’t migrate.** Note your model selections before upgrading, then run this command to opt in to `0.5.x` without reinstalling:
-
-```sh
-bb plugin update delegate --range '^0.5.0'
-```
-
-After upgrading, choose your models again in Delegate.
-
 ## Try a task
 
 Open a new top-level thread in a Git project with at least one commit. You need a working provider and bb Git worktree support on the target machine. Children use provider quota and normally inherit your thread’s permission mode.
@@ -82,7 +74,7 @@ Choose **Delegate…** from the `+` menu to use your draft, a Markdown file, a t
 
 ## Change the defaults
 
-**Upgrading:** Existing model settings aren’t migrated. Choose your models again after updating. You can now save and reuse [teams](docs/guide.md#teams) across projects.
+Use [teams](docs/guide.md#teams) to save and reuse combinations of models across projects.
 
 [Automatic delegation](docs/guide.md#automatic-delegation) is off. Open **Settings → Installed plugins → Delegate** for all projects or the **Delegate** row in the thread context card for project or thread settings. The [user guide](docs/guide.md) covers review limits, landing options and the CLI.
 
