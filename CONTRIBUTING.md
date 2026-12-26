@@ -1,6 +1,6 @@
 # Contributing to Delegate
 
-For ordinary use, [install a tagged release from GitHub](README.md#install). bb supplies npm for Git installs. To develop from a checkout, use Git, bb 0.50 or later with the `bb` CLI, and Node.js with npm (we recommend Node.js 24.15 or later in the 24.x series for jsdom). You’ll need access to GitHub and the npm registry.
+For ordinary use, [install Delegate from GitHub](README.md#install). bb supplies npm for Git installs. To develop from a checkout, use Git, bb 0.50 or later with the `bb` CLI, and Node.js with npm (we recommend Node.js 24.15 or later in the 24.x series for jsdom). You’ll need access to GitHub and the npm registry.
 
 ## Build and test
 
@@ -26,7 +26,7 @@ Use PowerShell 7.3 or later in an interactive terminal, Git, `gh` authenticated 
 
 The preview reads GitHub and Git without fetching, writing files, running builds or publishing. It lists unpublished commits and shows the commands with a placeholder for the new commit. Notes default to commit subjects since the previous tag. To supply Markdown instead, add `-NotesFile ../notes.md` to both commands. Keep the file outside the checkout.
 
-The real run creates `release/v0.4.4`, updates the package and lock versions and README pin, runs `npm run verify` and `bb plugin publish --check`, then commits the metadata there. Review the diff, warnings, notes, account, commit and commands. Keep the checkout and refs unchanged during the run. Only typing `release v0.4.4` at the prompt authorises the new lightweight tag, atomic push of main and tag, local fast-forward and GitHub release. The script checks the pushed refs and published release. It never publishes to npm, changes repository topics or installs the plugin. For a new minor or major series, prepare the release manually and review the README install range and upgrade instructions.
+The real run creates `release/v0.4.4`, updates the package and lock versions, runs `npm run verify` and `bb plugin publish --check`, then commits the metadata there. Review the diff, warnings, notes, account, commit and commands. Keep the checkout and refs unchanged during the run. Only typing `release v0.4.4` at the prompt authorises the new lightweight tag, atomic push of main and tag, local fast-forward and GitHub release. The script checks the pushed refs and published release. It never publishes to npm, changes repository topics or installs the plugin. For a new minor or major series, prepare the release manually.
 
 - **Cancelled or checks failed:** inspect `git status` and `git diff --cached`. The branch and any edits stay in place. Resolve edits before `git switch main`. Keep or rename the preparation branch before starting another attempt with the same version. The script won’t reuse an existing branch.
 - **Push failed or outcome unclear:** compare `git ls-remote origin refs/heads/main refs/tags/v0.4.4` and `git rev-parse main refs/tags/v0.4.4` with the reviewed SHA. Never force a push or move a tag. If neither remote ref changed, resolve the failure and retry the reviewed atomic push only after checking the local tag and remote history again. Stop and investigate any unexpected refs.

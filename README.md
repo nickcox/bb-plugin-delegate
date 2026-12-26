@@ -18,15 +18,15 @@ flowchart TD
 
 You’ll need bb 0.50 or later with the `bb` CLI, Git and access to GitHub and the npm registry. bb supplies npm for Git installs. Separate Node.js and npm installations are only for [development](CONTRIBUTING.md).
 
-**Installs and updates run third-party code with full trust.** Check the repository, tag and commit before confirming.
+**Installs and updates run third-party code with full trust.** Check the repository and commit before confirming.
 
 ```sh
-bb plugin install 'git:https://github.com/nickcox/bb-plugin-delegate.git@^0.5.0'
+bb plugin install 'git:https://github.com/nickcox/bb-plugin-delegate.git'
 bb plugin source delegate
 bb plugin list
 ```
 
-`^0.5.0` tracks compatible `0.5.x` releases. To pin exactly `v0.5.0`, replace `@^0.5.0` with `@v0.5.0`. A bare URL tracks the default branch. Verify the source and commit with `source` and the running version with `list`.
+This URL follows the repository’s default branch. Verify the source and commit with `source` and the running version with `list`.
 
 ## Try a task
 

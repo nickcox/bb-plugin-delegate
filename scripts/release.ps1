@@ -13,7 +13,7 @@ $package = 'bb-plugin-delegate'
 $tag = "v$Version"
 $branch = "release/$tag"
 $title = "Delegate $tag"
-$files = 'package.json', 'package-lock.json', 'README.md'
+$files = 'package.json', 'package-lock.json'
 
 function Run($tool) {
     & $tool @args
@@ -85,17 +85,14 @@ if ($old -notmatch $stable -or $manifest.name -cne $package -or $manifest.bb.nam
 }
 $series = $old.Substring(0, $old.LastIndexOf('.'))
 if (!$Version.StartsWith("$series.") -or [bigint]$Version.Split('.')[2] -le [bigint]$old.Split('.')[2]) {
-    throw 'Choose a higher patch version. Review and update the README range manually for a new series.'
+    throw 'Choose a higher patch version. Prepare minor and major releases manually.'
 }
-foreach ($file in 'package.json', 'package-lock.json') {
+foreach ($file in $files) {
     $pattern = '(?m)^  "version": "' + [regex]::Escape($old) + '",'
     $after[$file] = Replace-Once $before[$file] $pattern ('  "version": "' + $Version + '",')
 }
 $pattern = '(?m)^    "": \{\r?\n      "name": "bb-plugin-delegate",\r?\n      "version": "'
 $after['package-lock.json'] = Replace-Once $after['package-lock.json'] ("($pattern)" + [regex]::Escape($old) + '",') ('${1}' + $Version + '",')
-$pin = '`^{0}.0` tracks compatible `{0}.x` releases. To pin exactly `v{1}`, replace `@^{0}.0` with `@v{1}`.'
-$after['README.md'] = Replace-Once $before['README.md'] ([regex]::Escape(($pin -f $series, $old))) ($pin -f $series, $Version)
-if (!$after['README.md'].Contains("$repo.git@^$series.0'")) { throw 'Check the README install range.' }
 
 $origin = Get-Remote
 $identity = $origin.Summary
@@ -110,7 +107,7 @@ if ($NotesFile) {
 }
 if ([string]::IsNullOrWhiteSpace($notes)) { throw 'Supply a non-empty -NotesFile.' }
 $subject = "Prepare $title release metadata"
-Write-Host "git switch -c $branch $base`nUpdate package.json, both lock roots and README pin to $Version (keep ^$series.0)."
+Write-Host "git switch -c $branch $base`nUpdate package.json and both root version fields in package-lock.json to $Version."
 Write-Host "git add -- $files`nnpm run verify`nbb plugin publish --check`ngit commit -m '$subject'"
 $create = @('release', 'create', $tag, '--repo', "github.com/$repo", '--verify-tag', '--title', $title, "--notes=$notes")
 $createText = "gh release create $tag --repo github.com/$repo --verify-tag --title '$title' '--notes=" + $notes.Replace("'", "''") + "'"
