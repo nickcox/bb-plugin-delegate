@@ -48,7 +48,9 @@ If a fix depends on facts nobody has established yet, the supervisor can investi
 
 To delegate a text draft with your saved settings, choose **Send as delegated task** in the send menu.
 
-Open **Delegate…** from the `+` menu or use the button beside the voice button to choose the source, kind or settings for this run. The dialog shows only the options that apply to the selected kind. For example, an investigation has no landing option.
+Open **Delegate…** from the `+` menu or use the button beside the voice button to choose the source, kind or settings for this run.
+
+![Delegate dialog with next steps from the conversation selected](images/delegate.png)
 
 With **Text in the composer**, the draft is the task. With any other source, the draft and anything you type in the extra instructions box go under `Extra instructions:`. You can choose a tracker task or Markdown file without a draft. In an existing thread, you can also choose **Next steps agreed in this conversation** or type `/delegate task=conversation`.
 
@@ -144,6 +146,8 @@ For each `land=none` implementation that passes all required reviews, the superv
 
 Choose **View changes** to open the supervisor’s side panel. It shows the committed changes from the original base to the reviewed commit. Opening the panel doesn’t approve or land anything.
 
+![View changes in the supervisor’s report and the resulting diff in the side panel](images/view-changes.png)
+
 The panel reads the child worktree when it loads, not a saved snapshot. If `HEAD` no longer matches the reviewed commit or a preview is unavailable, use the child thread link to follow up.
 
 ## Catch up
@@ -202,6 +206,8 @@ For one run, selecting a role’s profile in the dialog supplies all three value
 ### Teams
 
 To reuse different combinations of models, open **Settings → Installed plugins → Delegate → Manage teams**. Enter a unique name and choose **Save as new team**. This copies all four global profiles, including **Use supervisor’s model** choices. Edit the copy under **Edit team** without selecting it for use. Names ignore case and can contain up to 80 letters, numbers, spaces, dots, underscores or hyphens. Start with a letter or number. `Inherit` is reserved.
+
+![Manage teams showing the Economy team’s model choices for all four roles](images/teams.png)
 
 With more than one team, **Models** offers a selector. Global edits change the selected team everywhere. You can switch the global team but can’t unset it. Projects, threads and runs can inherit or select a team. Changes to individual roles at these levels apply only there. Switching teams keeps these overrides. **Reset** removes a local override, while **Use supervisor’s model** explicitly selects the supervisor’s profile. Within a team, **Reset** restores the supervisor’s profile.
 
