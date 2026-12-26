@@ -4,8 +4,8 @@ Use `/delegate` in a bb thread to get an investigation report or a reviewed chan
 
 ```mermaid
 flowchart TD
-    S[Supervisor plans the task] --> I[Implement or Document in a Git worktree]
-    S --> Q[Investigate and report]
+    S[Supervisor plans the task] --> I[Child implements or documents the change]
+    S --> Q[Child investigates and reports]
     I --> R[Supervisor reviews the result]
     Q --> R
     R -->|Needs work| F[Child fixes or follows up]
@@ -54,7 +54,11 @@ For either kind, the implementer commits on a worktree branch. The supervisor re
 /delegate review=independent Fix the off-by-one error on the last page of search results. Test an exact multiple of the page size.
 ```
 
-By default, the commits stay on the branch. No merge, push or pull request. In a successful reviewed `land=none` implementation report, the row below each task heading links to the child thread and shows the short reviewed SHA. Choose **View changes** beside it to inspect the committed changes from the original base in the supervisor’s side panel. Opening it doesn’t approve or land anything. The panel reads the child worktree when it loads, not a saved copy. If HEAD has changed or a preview is unavailable, use the child thread link to follow up. Run `/catch-up` in the supervisor thread for progress and outstanding decisions.
+By default, the commits stay on the branch. No merge, push or pull request.
+
+Once the change passes review, choose **View changes** in the supervisor’s report to [inspect the diff](docs/guide.md#view-changes).
+
+Run `/catch-up` in the supervisor thread for progress and outstanding decisions.
 
 ## When children are archived
 

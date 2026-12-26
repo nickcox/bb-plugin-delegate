@@ -168,6 +168,14 @@ Fast-forwards run one at a time. Independent PRs target the agreed base. A stack
 
 The final report links each child and lists commits, checks, fix passes and review results, or investigation findings, evidence, recommendations and remaining questions. At task completion the supervisor [automatically archives eligible children](../README.md#when-children-are-archived). Unlanded implementations stay open.
 
+### View changes
+
+For each `land=none` implementation that passes all required reviews, the supervisor’s report includes a row below the task heading. It links to the child thread and shows the short SHA of the reviewed commit.
+
+Choose **View changes** to open the supervisor’s side panel. It shows the committed changes from the original base to the reviewed commit. Opening the panel doesn’t approve or land anything.
+
+The panel reads the child worktree when it loads, not a saved snapshot. If `HEAD` no longer matches the reviewed commit or a preview is unavailable, use the child thread link to follow up.
+
 ## Catch up
 
 Run `/catch-up` in the supervisor thread. It recaps activity since your last message, including failures and work still running. It checks older records for unresolved decisions too. It distinguishes accepted work from an open PR or a landed change by checking Git and PR state where available. An idle or archived child doesn’t prove the work landed.
