@@ -11,15 +11,20 @@ The delegation policy is an instruction, not a permission control. Even under `s
 
 ## Settings
 
-Run `bb delegate settings --json` from this thread before planning and again before each spawn for non-profile policy. Apply other request settings over `values` (thread, then project, then global). Never pass non-profile settings to `--override`.
+Run `bb delegate settings --json` from this thread before planning and again before each spawn to check saved profiles and policy. Apply other request settings over `values` (thread, then project, then global). Never pass non-profile settings to `--override`.
 
-Only if the user explicitly names a team (`team=<name>` or in conversation), add `--team <name>` to the initial settings check. Never infer a team. Record `teamId` in each `task.md` and pass `--team-id <id>` to every spawn this run, including reviews and after compaction. Never resolve the name again. Stop and ask if the name or ID is missing or unknown.
+Only if the user explicitly names a team (`team=<name>` or in conversation), also run `bb delegate settings --json --team <name>` once before planning. Never infer a team. Record `teamId` in each `task.md` and pass `--team-id <id>` to every spawn this run, including reviews and after compaction. Never resolve the name again. Stop and ask if the name or ID is missing or unknown.
 
 Read `profiles` for effective models including `--team` and `--override`. `values`, `sources` and `summary` describe saved settings.
 
 Use `bb delegate spawn` for every child, including independent review. It reads current settings and supervisor defaults and verifies the exact model and reasoning on the target machine. Never construct a raw spawn, merge profiles yourself or copy profile arguments from saved settings, earlier commands or summaries, even after compaction.
 
-By default pass no overrides. Only an explicit user request in conversation or a profile selection in the run picker authorises `--override` for that role and run. For a conversation, pass only the requested keys. For a picker selection, forward all three supplied keys, including values that match saved settings. For a spawn with overrides, pass `--override key=value` once per authorised key and one `--override-reason '...'` explaining the source. The reason must not be blank. Record the request in `task.md`. After compaction, check that record and keep applying the requested overrides to later children of that role within the same run, never to later runs.
+By default pass no overrides. Only the two sources below authorise `--override` for that role and run. Record each override and its source in `task.md`. Check that record before each spawn, including after compaction. Never reuse overrides in later runs.
+
+- **Conversation:** Pass only the keys the user explicitly requested. Record the role’s effective saved `provider`, `model` and `reasoning` alongside the request. Use `profiles.<role>` from the plain settings check (no `--team` or `--override`). Before each later spawn for that role, compare only those three fields with the recorded values. Keep applying the override while they match. If any differ, discard that role’s conversational override and mark it expired in every affected `task.md`. Never reuse it even if the settings revert. For a new explicit request, record a new override with the current saved values.
+- **Run picker:** Keep forwarding all three supplied keys for that role throughout the run, even if saved settings change or match the selection.
+
+For a spawn with overrides, pass `--override key=value` once per authorised key and one nonblank `--override-reason '...'` explaining the source.
 
 Implement uses `provider`, `model`, `reasoning`. For Document, Investigate and Review use `document`, `investigate` or `review` plus `Provider`, `Model`, `Reasoning` (e.g. `documentModel`).
 
