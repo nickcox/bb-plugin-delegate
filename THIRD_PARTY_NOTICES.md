@@ -2,7 +2,9 @@
 
 ## BB
 
-Delegate copied the UI components and helpers in `components/ui/`, `hooks/` and `lib/` from the [BB desktop-v0.50.1 plugin registry](https://github.com/get-bb/bb/tree/desktop-v0.50.1/packages/plugin-registry). In [button.tsx](components/ui/button.tsx), native buttons now default to `type="button"` to avoid submitting the composer form.
+Vendored files: `components/ui/`, `hooks/` and `lib/`.
+
+Source: [BB desktop-v0.50.1 plugin registry](https://github.com/get-bb/bb/tree/desktop-v0.50.1/packages/plugin-registry)
 
 [BB licence](https://github.com/get-bb/bb/blob/desktop-v0.50.1/LICENSE)
 
@@ -32,7 +34,7 @@ SOFTWARE.
 
 ## shadcn/ui
 
-BB describes its components as shadcn-style. We include the [shadcn/ui licence](https://github.com/shadcn-ui/ui/blob/main/LICENSE.md) as a precaution because we have not verified whether BB copied any code directly from shadcn/ui.
+[shadcn/ui licence](https://github.com/shadcn-ui/ui/blob/main/LICENSE.md)
 
 ```text
 MIT License
