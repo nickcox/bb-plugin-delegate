@@ -21,18 +21,20 @@ You’ll need bb 0.50 or later with the `bb` CLI, Git and access to GitHub and t
 **Installs and updates run third-party code with full trust.** Check the repository, tag and commit before confirming.
 
 ```sh
-bb plugin install 'git:https://github.com/nickcox/bb-plugin-delegate.git@^0.4.0'
+bb plugin install 'git:https://github.com/nickcox/bb-plugin-delegate.git@^0.5.0'
 bb plugin source delegate
 bb plugin list
 ```
 
-`^0.4.0` tracks compatible `0.4.x` releases. To pin exactly `v0.4.4`, replace `@^0.4.0` with `@v0.4.4`. A bare URL tracks the default branch. Verify the source and commit with `source` and the running version with `list`.
+`^0.5.0` tracks compatible `0.5.x` releases. To pin exactly `v0.5.0`, replace `@^0.5.0` with `@v0.5.0`. A bare URL tracks the default branch. Verify the source and commit with `source` and the running version with `list`.
 
-If you installed Delegate with `^0.3.0`, that range excludes `0.4.x`. Use this command instead of reinstalling to switch to `0.4.x` and install the latest compatible release:
+If you installed Delegate with `^0.4.0`, you won’t receive `0.5.x` automatically. **Your Delegate model settings won’t migrate.** Note your model selections before upgrading, then run this command to opt in to `0.5.x` without reinstalling:
 
 ```sh
-bb plugin update delegate --range '^0.4.0'
+bb plugin update delegate --range '^0.5.0'
 ```
+
+After upgrading, choose your models again in Delegate.
 
 ## Try a task
 
