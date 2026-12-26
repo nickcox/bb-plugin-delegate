@@ -6,9 +6,9 @@ import {
   makePluginAgentConfigurationContext,
   makeThreadResponse,
 } from "@get-bb/plugin-sdk/testing";
-import plugin, { type SettingsView } from "../server.ts";
-import { runArguments } from "../composer.ts";
-import { PROFILE_KEYS, pickerTarget } from "../settings.ts";
+import plugin, { type SettingsView } from "../src/server.ts";
+import { runArguments } from "../src/composer.ts";
+import { PROFILE_KEYS, pickerTarget } from "../src/settings.ts";
 
 type Models = Awaited<ReturnType<BbPluginApi["sdk"]["providers"]["models"]>>;
 const providerIds = ["claude-code", "codex", "pi", "unavailable", "offline"];

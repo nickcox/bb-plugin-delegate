@@ -1,7 +1,7 @@
 ## Skill evaluations
 
 After changing Delegate skill instructions, references or the delegation
-policy in `settings.ts`, you should run the relevant live evaluations
+policy in `src/settings.ts`, you should run the relevant live evaluations
 before landing the change.
 
 - Read [eval/README.md](eval/README.md) for instructions.

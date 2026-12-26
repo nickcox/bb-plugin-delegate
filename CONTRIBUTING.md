@@ -52,13 +52,13 @@ bb plugin reload delegate
 | Files | Responsibility |
 | --- | --- |
 | [package.json](package.json) | Plugin metadata, entry points, skill directory, SDK pin and scripts |
-| [settings.ts](settings.ts) | Shared defaults, validation, precedence, profiles, policy instructions and request text |
-| [server.ts](server.ts) | Storage, model checks, RPC methods, CLI commands and instructions for top-level threads |
-| [task-discovery.ts](task-discovery.ts), [host.ts](host.ts), [taskmd.ts](taskmd.ts) | Resolve the tracker and workspace on the server, then check the folder and list taskmd tasks on the selected machine |
-| [app.tsx](app.tsx) | Registration of the settings page, thread context row, overlays and composer controls |
-| [settings-surfaces.tsx](settings-surfaces.tsx), [run-dialog.tsx](run-dialog.tsx) | Saved settings and one-run composer dialog respectively |
-| [fields.tsx](fields.tsx), [use-delegate-settings.ts](use-delegate-settings.ts), [latest-result.ts](latest-result.ts) | Shared fields, RPC updates and handling of overlapping requests |
-| [composer.ts](composer.ts) | Task source, applicable fields, draft handling and submission checks |
+| [settings.ts](src/settings.ts) | Shared defaults, validation, precedence, profiles, policy instructions and request text |
+| [server.ts](src/server.ts) | Storage, model checks, RPC methods, CLI commands and instructions for top-level threads |
+| [task-discovery.ts](src/task-discovery.ts), [host.ts](src/host.ts), [taskmd.ts](src/taskmd.ts) | Resolve the tracker and workspace on the server, then check the folder and list taskmd tasks on the selected machine |
+| [app.tsx](src/app.tsx) | Registration of the settings page, thread context row, overlays and composer controls |
+| [settings-surfaces.tsx](src/settings-surfaces.tsx), [run-dialog.tsx](src/run-dialog.tsx) | Saved settings and one-run composer dialog respectively |
+| [fields.tsx](src/fields.tsx), [use-delegate-settings.ts](src/use-delegate-settings.ts), [latest-result.ts](src/latest-result.ts) | Shared fields, RPC updates and handling of overlapping requests |
+| [composer.ts](src/composer.ts) | Task source, applicable fields, draft handling and submission checks |
 | [delegate](skills/delegate/SKILL.md), [tracker adapters](skills/delegate/trackers/), [catch-up](skills/catch-up/SKILL.md) | Instructions for the supervisor, tracker operations and recovery after interruptions |
 | [test/](test/) | Settings, composer and fake-host server tests |
 
@@ -80,7 +80,7 @@ The supervisor keeps its task records under `$BB_THREAD_STORAGE/delegate/<task>/
 
 bb bundles the plugin SDK. Delegate requires SDK 0.6.157 or later and pins 0.6.157 for development in [package.json](package.json). The context card row, app overlays, live sidebar thread list and provider picker use experimental APIs that may change after a bb update.
 
-The composer API reports a block message but no reason code or upload count. [composer.ts](composer.ts) waits briefly only for bb’s two recognised empty-editor messages. Delegate can’t detect an upload independently if bb doesn’t report a block.
+The composer API reports a block message but no reason code or upload count. [composer.ts](src/composer.ts) waits briefly only for bb’s two recognised empty-editor messages. Delegate can’t detect an upload independently if bb doesn’t report a block.
 
 Compare the pinned SDK with your local bb version:
 

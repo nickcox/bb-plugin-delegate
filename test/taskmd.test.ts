@@ -7,8 +7,8 @@ import { experimental_trackChildProcesses } from "@get-bb/plugin-sdk/testing";
 import { experimental_createHostEntryHarness } from "@get-bb/plugin-sdk/testing/host";
 import { once } from "node:events";
 import { createServer, type Socket } from "node:net";
-import host, { createTaskmdHost } from "../host.ts";
-import { installedTaskmd, nativeBinary, parseTasks, runTaskmd } from "../taskmd.ts";
+import host, { createTaskmdHost } from "../src/host.ts";
+import { installedTaskmd, nativeBinary, parseTasks, runTaskmd } from "../src/taskmd.ts";
 
 async function scratch(t: test.TestContext) {
   const root = await mkdtemp(join(import.meta.dirname, ".taskmd-test-"));

@@ -32,9 +32,9 @@
         "delegate": "./icons/delegate.svg"
       }
     },
-    "server": "./server.ts",
-    "host": "./host.ts",
-    "app": "./app.tsx",
+    "server": "./src/server.ts",
+    "host": "./src/host.ts",
+    "app": "./src/app.tsx",
     "skills": [
       "skills"
     ]

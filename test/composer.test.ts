@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { PluginComposerApi } from "@get-bb/plugin-sdk/app";
-import { defaultSource, runArguments, runFields, sendDelegate } from "../composer.ts";
-import { latestResult } from "../latest-result.ts";
-import { DEFAULT_SETTINGS } from "../settings.ts";
+import { defaultSource, runArguments, runFields, sendDelegate } from "../src/composer.ts";
+import { latestResult } from "../src/latest-result.ts";
+import { DEFAULT_SETTINGS } from "../src/settings.ts";
 
 test("only forward commit history for runs that can land work", () => {
   const saved = { ...DEFAULT_SETTINGS, land: "ff" as const };

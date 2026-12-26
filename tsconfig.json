@@ -22,9 +22,7 @@
     "allowImportingTsExtensions": true
   },
   "include": [
-    "server.ts",
-    "settings.ts",
-    "app.tsx",
+    "src",
     "components",
     "lib",
     "hooks",

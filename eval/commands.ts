@@ -1,6 +1,6 @@
 import { resolve } from 'node:path';
 import { parseArgs } from 'node:util';
-import { DEFAULT_SETTINGS, resolveProfile, type ProfileRole } from '../settings.ts';
+import { DEFAULT_SETTINGS, resolveProfile, type ProfileRole } from '../src/settings.ts';
 import { authorised, base, documentOverrides, head, scenario, type Evidence } from './cases.ts';
 
 const fileChanges = ['touch', 'rm', 'mv', 'cp', 'chmod', 'truncate'];

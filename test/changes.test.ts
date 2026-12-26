@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createFakePluginHost } from "@get-bb/plugin-sdk/testing";
-import plugin from "../server.ts";
-import { reviewSchema } from "../changes.ts";
+import plugin from "../src/server.ts";
+import { reviewSchema } from "../src/changes.ts";
 
 const review = { child: "thr_child", base: "a".repeat(40), head: "b".repeat(40) };
 const input = { supervisor: "thr_parent", ...review };

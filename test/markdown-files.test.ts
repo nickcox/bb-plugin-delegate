@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createFakeSdk, makeThreadResponse } from "@get-bb/plugin-sdk/testing";
-import { fileWorkspace, markdownFiles, markdownPath, normalisePath, validateMarkdownFile } from "../markdown-files.ts";
+import { fileWorkspace, markdownFiles, markdownPath, normalisePath, validateMarkdownFile } from "../src/markdown-files.ts";
 
 const signal = new AbortController().signal;
 const thread = {

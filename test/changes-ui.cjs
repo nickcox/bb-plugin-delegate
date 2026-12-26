@@ -32,7 +32,7 @@ test("the report opens the supervisor panel and passes each text patch to bb", a
     experimental_Diff: props => { rendered = props; return null; },
   };
   await require("esbuild").build({
-    entryPoints: ["app.tsx"], bundle: true, platform: "node", format: "cjs", jsx: "automatic",
+    entryPoints: ["src/app.tsx"], bundle: true, platform: "node", format: "cjs", jsx: "automatic",
     external: ["react", "react-dom"], outfile: bundle,
     plugins: [{ name: "fake-bb", setup(build) {
       build.onResolve({ filter: /^@get-bb\/plugin-sdk\/app$/ }, () => ({ path: "sdk", namespace: "fake" }));

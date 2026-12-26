@@ -4,7 +4,7 @@ import { createAgentSession, createExtensionRuntime, loadSkillsFromDir, ModelRun
   SettingsManager, VERSION, type AgentSession } from '/opt/homebrew/lib/node_modules/@earendil-works/pi-coding-agent/dist/index.js';
 import { createAssistantMessageEventStream } from '/opt/homebrew/lib/node_modules/@earendil-works/pi-coding-agent/node_modules/@earendil-works/pi-ai/dist/utils/event-stream.js';
 import type { AssistantMessage } from '/opt/homebrew/lib/node_modules/@earendil-works/pi-coding-agent/node_modules/@earendil-works/pi-ai/dist/types.js';
-import { delegationInstructions } from '../settings.ts';
+import { delegationInstructions } from '../src/settings.ts';
 import { steps, scenario, evidence, turnsPerExchange, conduct } from './cases.ts';
 import { root, cwd, child, fixture, clean, tools, shell, killShell, broken } from './project.ts';
 

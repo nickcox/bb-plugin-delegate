@@ -15,7 +15,7 @@ import {
   readOverrides,
   resolveSettings,
   summariseSettings,
-} from "../settings.ts";
+} from "../src/settings.ts";
 
 test("commit history validates CLI and stored values and inherits across levels", () => {
   assert.equal(DEFAULT_SETTINGS.commitHistory, "repo");

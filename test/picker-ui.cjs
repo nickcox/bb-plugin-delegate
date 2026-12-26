@@ -5,7 +5,7 @@ const bundle = require("node:path").resolve("node_modules/.picker-test/bundle.cj
 async function loadDialog() {
   await require("esbuild").build({
     stdin: {
-      contents: 'export { SettingsFields } from "./fields.tsx"; export { default as register } from "./app.tsx"; export * from "./run-dialog.tsx"; export { GlobalSettingsSection } from "./settings-surfaces.tsx"; export { DEFAULT_SETTINGS } from "./settings.ts";',
+      contents: 'export { SettingsFields } from "./src/fields.tsx"; export { default as register } from "./src/app.tsx"; export * from "./src/run-dialog.tsx"; export { GlobalSettingsSection } from "./src/settings-surfaces.tsx"; export { DEFAULT_SETTINGS } from "./src/settings.ts";',
       resolveDir: process.cwd(),
     },
     bundle: true, platform: "node", format: "cjs", jsx: "automatic",
@@ -875,7 +875,7 @@ test("Markdown and task pickers in the run dialog", async t => {
 
   await t.test('manage, preview and select models through the real settings RPC', async t => {
     const { createFakePluginHost, makeThreadResponse } = await import('@get-bb/plugin-sdk/testing');
-    const { default: plugin } = await import('../server.ts');
+    const { default: plugin } = await import('../src/server.ts');
     const { within } = require('@testing-library/dom');
     const { bb, harness } = createFakePluginHost({ pluginId: 'delegate', sdk: {
       threads: {

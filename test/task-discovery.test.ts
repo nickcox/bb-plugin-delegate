@@ -2,9 +2,9 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createFakePluginHost, makeThreadResponse } from "@get-bb/plugin-sdk/testing";
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
-import plugin from "../server.ts";
-import type { TaskScope } from "../task-discovery.ts";
-import type { Discovery } from "../task-results.ts";
+import plugin from "../src/server.ts";
+import type { TaskScope } from "../src/task-discovery.ts";
+import type { Discovery } from "../src/task-results.ts";
 
 const projectId = "proj_a";
 const thread = { kind: "thread", threadId: "thr_a", environmentId: "env_a" } as const;

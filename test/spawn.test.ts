@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import { createFakePluginHost, makeThreadResponse } from "@get-bb/plugin-sdk/testing";
-import plugin from "../server.ts";
-import { DEFAULT_TEAMS, type Overrides } from "../settings.ts";
+import plugin from "../src/server.ts";
+import { DEFAULT_TEAMS, type Overrides } from "../src/settings.ts";
 
 function globalModels(profiles: Overrides) {
   return { teams: { ...DEFAULT_TEAMS, items: [{ ...DEFAULT_TEAMS.items[0], profiles }] } };
