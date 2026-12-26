@@ -344,21 +344,27 @@ function ProfilePicker({
       </>
     );
   }
+  const selection = draft ?? {
+    providerId: values[keys.provider],
+    model: values[keys.model],
+    reasoningLevel: values[keys.reasoning],
+  };
   return (
     <>
       <ProviderModelPicker
         routing={target.routing}
         align="end"
         className="min-w-0 overflow-hidden"
-        value={
-          draft ?? {
-            providerId: values[keys.provider],
-            model: values[keys.model],
-            reasoningLevel: values[keys.reasoning],
-          }
-        }
+        value={selection}
         disabled={checking}
         onChange={(next) => {
+          // BB can report the displayed selection again with a default service tier.
+          if (
+            next.providerId === selection.providerId &&
+            next.model === selection.model &&
+            next.reasoningLevel === selection.reasoningLevel
+          ) return;
+
           // BB selects a default model when switching providers. Let the user confirm it first.
           if (draft === null && next.providerId === values[keys.provider]) {
             void choose(next);

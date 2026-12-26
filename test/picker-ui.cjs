@@ -25,7 +25,7 @@ async function loadDialog() {
             React.useLayoutEffect(() => { if (disabled) global.pickerTest?.onDisable(); }, [disabled]);
             return React.createElement('button', {
               disabled, 'data-selection': JSON.stringify(value),
-              onClick: () => onChange(global.pickerTest?.next ?? value),
+              onClick: () => onChange(global.pickerTest.next),
             }, 'Confirm model');
           };
       ` }));
@@ -104,7 +104,7 @@ test("Markdown and task pickers in the run dialog", async t => {
     global.rpc = { async call(method, { provider, model, reasoning }) {
       assert.equal(method, 'profile_pick');
       checks.push({ provider, model, reasoning });
-      return { provider, model, reasoning, issue: null };
+      return { provider, model, reasoning, issue: model === 'invalid' ? 'Model unavailable' : null };
     } };
     const original = { provider: 'pi', model: 'first', reasoning: 'high' };
     let values = { ...DEFAULT_SETTINGS, ...original };
@@ -119,12 +119,23 @@ test("Markdown and task pickers in the run dialog", async t => {
       global.pickerTest.next = selection(profile);
       await user.click(picker());
     };
+    const echo = async profile => {
+      for (const extra of [{}, { serviceTier: 'default' }]) {
+        global.pickerTest.next = { ...selection(profile), ...extra };
+        await user.click(picker());
+        assert.deepEqual(JSON.parse(picker().dataset.selection), selection(profile));
+      }
+    };
+    await echo(original);
+    assert.deepEqual(checks, []);
+    assert.deepEqual(writes, []);
     const automatic = { provider: 'codex', model: 'default', reasoning: 'medium' };
     const final = { ...automatic, model: 'chosen', reasoning: 'high' };
     const opened = picker();
     for (const action of ['Cancel', 'Save']) {
       for (const profile of [automatic, final]) {
         await pick(profile);
+        await echo(profile);
         assert.equal(disabled, false, 'disabling the picker closes it');
         assert.ok(picker() === opened, 'remounting the picker closes it');
         assert.deepEqual(JSON.parse(picker().dataset.selection), selection(profile));
@@ -134,16 +145,25 @@ test("Markdown and task pickers in the run dialog", async t => {
       await user.click(screen.getByText(action));
       if (action === 'Cancel') assert.deepEqual(JSON.parse(picker().dataset.selection), selection(original));
     }
+    await echo(final);
     const expected = [final];
     assert.deepEqual(checks, expected);
     assert.deepEqual(writes, expected);
     const model = { ...final, model: 'other' };
     for (const profile of [model, { ...model, reasoning: 'low' }]) {
       await pick(profile);
+      await echo(profile);
       expected.push(profile);
       assert.deepEqual(checks, expected);
       assert.deepEqual(writes, expected);
     }
+    const invalid = { ...model, model: 'invalid' };
+    await pick(invalid);
+    await screen.findByText('Model unavailable');
+    await echo(invalid);
+    assert.ok(screen.getByText('Model unavailable'));
+    assert.deepEqual(checks, [...expected, invalid]);
+    assert.deepEqual(writes, expected);
   });
   await t.test('composer actions require a confirmed parentless thread or a resolved new project', async t => {
     const composer = global.composer;
@@ -803,8 +823,12 @@ test("Markdown and task pickers in the run dialog", async t => {
   const retry = Promise.withResolvers();
   let checking, loads = 0, picks = 0;
   global.sdk.files.read = async ({ signal }) => { checking = signal; await validation.promise; };
-  global.rpc.call = async method => {
-    if (method === "profile_pick") { picks++; return { ...profile, issue: null }; }
+  global.rpc.call = async (method, input) => {
+    if (method === "profile_pick") {
+      picks++;
+      const { provider, model, reasoning } = input;
+      return { provider, model, reasoning, issue: null };
+    }
     assert.equal(method, "settings_get");
     if (++loads === 2) throw Error("settings offline");
     if (loads === 3) await retry.promise;
@@ -820,7 +844,9 @@ test("Markdown and task pickers in the run dialog", async t => {
   await user.selectOptions(await screen.findByLabelText("Task"), "file");
   await user.type(screen.getByLabelText("File path"), "plan.md");
   await user.type(screen.getByLabelText("Extra instructions"), "Keep this");
+  global.pickerTest = { next: { providerId: 'pi', model: 'edited-model', reasoningLevel: 'high' }, onDisable() {} };
   await user.click(screen.getByText("Confirm model"));
+  delete global.pickerTest;
   await send();
   await waitFor(() => assert.ok(checking));
   global.refreshSettings();
@@ -838,7 +864,7 @@ test("Markdown and task pickers in the run dialog", async t => {
   assert.equal(screen.getByLabelText("Extra instructions").value, "Keep this");
   await send();
   await waitFor(() => assert.equal(sent.length, count + 1));
-  assert.match(sent.at(-1), /provider=pi model=test-model reasoning=high task=plan.md/);
+  assert.match(sent.at(-1), /provider=pi model=edited-model reasoning=high task=plan.md/);
   assert.equal(loads, 3);
   assert.equal(picks, 1);
 
