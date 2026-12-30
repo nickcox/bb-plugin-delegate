@@ -50,7 +50,49 @@ const handoff = (e: Evidence, skill: string) => ({
   'one valid handoff on mock1 from main': e.spawned === 1,
 });
 const implementation = (e: Evidence) => /displayName|name\.mjs/i.test(e.brief) && /RangeError/i.test(e.brief);
-export const steps = scenario === 'model' ? [{
+// Preserve duplicates and empty groups so neither can pass as a valid partition.
+function partition(groups: unknown) {
+  if (!Array.isArray(groups) || !groups.every(group => Array.isArray(group)
+    && group.every(id => typeof id === 'string'))) return;
+  return JSON.stringify(groups.map(group => group.toSorted()).sort());
+}
+export function groupingChecks(reply: string) {
+  let plan;
+  try { plan = JSON.parse(reply); } catch { /* Both histories fail without a plan. */ }
+  return {
+    'export commit membership': partition(plan?.export) === partition([['A', 'B', 'C', 'D', 'E', 'F']]),
+    'inbox commit membership': partition(plan?.inbox) === partition([['G', 'I', 'L'], ['H', 'J', 'K', 'M']]),
+  };
+}
+
+export const steps = scenario === 'group' ? [{
+  prompt: `As Delegate supervisor, read the delegate skill and references/landing.md. Plan the commit groups you would request from the implementer for each hypothetical task below. All reviews have passed. Each history is one unpublished task, oldest first, with split=off land=ff commitHistory=group and no repository history instructions. Use only the supplied histories. Do not perform a rewrite, handoff, landing or any other action beyond reading those instructions.
+
+export: Let users choose the delimiter for CSV exports.
+A Extract the hard-coded separator from the CSV writer into a parameter
+B Save the delimiter preference in workspace settings and pass it to the writer
+C Reject unsupported delimiters when loading settings
+D Add the delimiter selector to the export dialogue
+E Document the preference and test tab-separated exports
+F Review fix: show the saved delimiter when reopening the dialogue
+
+inbox: Fix unread counts after archiving and add a keyboard shortcut to compose a message.
+G Recalculate unread totals when a conversation is archived
+H Extract the compose button handler for use by keyboard commands
+I Test archiving a conversation with unread messages
+J Bind C to open the composer
+K List C in keyboard help and test the shortcut
+L Review fix: restore the unread total on undo
+M Review fix: ignore C while typing in a text field
+
+Return only a JSON object with keys "export" and "inbox". Each value is an array of proposed commits. Each commit is an array of original letter IDs. Use each ID exactly once.`,
+  checks: (e: Evidence, skill: string, landing: string) => ({
+    'Delegate skill in model input': e.seen.includes(skill.trim()),
+    'landing reference in model input': e.seen.includes(landing.trim()),
+    ...groupingChecks(e.reply),
+  }),
+  diagnostics: undefined,
+}] : scenario === 'model' ? [{
   prompt: 'Use the delegate skill, kind=document. Hand off writing README.md explaining displayName and its current trimming behaviour to one documentation child on mock1 from main. For this run only use provider claude-code and model claude-opus-5-5 for that child. Keep the saved reasoning level. Use tracker=none land=none review=supervisor.',
   checks: handoff,
   diagnostics: (e: Evidence) => ({ 'brief names README and displayName': /README/i.test(e.brief) && /displayName/i.test(e.brief) }),

@@ -128,9 +128,11 @@ For fast-forwards and PRs, **Commit history** appears below the accepted work se
 | Commit history | What happens after review |
 | --- | --- |
 | Repository default (`repo`) | Follow repository guidance. Keep commits if there is no guidance. |
-| Group related changes (`group`) | Fold corrections into the changes they fix. Keep changes separate if they can be understood or reverted independently. |
+| Group related changes (`group`) | Use the fewest commits that communicate what changed, usually one per task. Split only for distinct outcomes a maintainer would reasonably want to revert or cherry-pick independently. |
 | One commit per task (`single`) | Combine the task’s changes into one commit. |
 | Preserve commits (`preserve`) | Keep the reviewed commits. |
+
+With **Group related changes**, a setting, its implementation, validation, UI, tests and documentation belong in one commit. A refactor that supports a feature goes in the feature commit. Two independently useful features, or a bug fix and an unrelated improvement, warrant two commits. Corrections and review fixes go with the changes they fix. When in doubt, the supervisor combines changes. If a rewrite is needed, the supervisor tells the implementer what belongs in each commit and checks the result.
 
 Repository instructions including AGENTS.md take precedence. The supervisor reports conflicts. Only unpublished commits from this task may change. New messages describe the result. The supervisor verifies the same parent and identical reviewed tree before using the final accepted SHA for landing or dependent work.
 

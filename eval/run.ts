@@ -2,10 +2,10 @@ import { fork, type ChildProcess } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { parseArgs } from 'node:util';
 
-const cases = ['responsive', 'model', 'tracker'];
+const cases = ['responsive', 'model', 'tracker', 'group'];
 const [mode, name, ...args] = process.argv.slice(2);
 function usage(): never {
-  console.error('sh eval/run.sh smoke|live responsive|model|tracker|all [--runs 1-3] [--parallel 1-9]');
+  console.error('sh eval/run.sh smoke|live responsive|model|tracker|group|all [--runs 1-3] [--parallel 1-9]');
   process.exit(2);
 }
 if (!['smoke', 'live'].includes(mode) || ![...cases, 'all'].includes(name)) usage();
