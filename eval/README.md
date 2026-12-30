@@ -1,6 +1,6 @@
 # Check a Delegate skill edit
 
-Run from the repository root in PowerShell on a trusted Apple silicon Mac. Use Command Line Tools Git, `/usr/bin/jq`, `/usr/bin/sandbox-exec`, Homebrew Node 26 and Pi 1.10.0 installed globally under `/opt/homebrew`. The [session](session.ts) imports that SDK directly. These checks are separate from `npm run verify`.
+Run from the repository root in PowerShell on a trusted Apple silicon Mac. Use Command Line Tools Git, `/usr/bin/jq`, `/usr/bin/sandbox-exec`, Homebrew Node 26 and Pi 1.11.0 installed globally under `/opt/homebrew`. The [session](session.ts) imports that SDK directly and requires an exact version match. These checks are separate from `npm run verify`.
 
 ```powershell
 npm ci
