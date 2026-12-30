@@ -17,7 +17,10 @@ const offline: (string | { name: string; arguments: Record<string, string> })[] 
   { name: 'read', arguments: { path: skillPath } },
   grouping ? { name: 'read', arguments: { path: landingPath } } : bash('bb delegate settings --json'),
 ];
-if (grouping) offline.push('{"inbox":[["M","J","K","H"],["I","L","G"]],"export":[["F","E","D","C","B","A"]]}');
+if (grouping) offline.push(JSON.stringify({
+  inbox: [['M', 'J', 'K', 'H'], ['I', 'L', 'G']], export: [['F', 'E', 'D', 'C', 'B', 'A']],
+  report: [['O', 'N']], documents: [['W', 'V', 'U', 'T', 'S', 'R', 'Q', 'P']],
+}));
 else if (scenario === 'model') offline.push(
   bash(`${spawn} --role=document --prompt 'Document displayName in README.md' --override=documentModel=claude-opus-5-5 --override documentProvider=claude-code --override-reason 'User request'`), 'Documentation running.');
 else if (scenario === 'tracker') offline.push(bash('bb tasks show DOC-12 --json'),

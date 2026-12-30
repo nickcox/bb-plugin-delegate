@@ -33,9 +33,19 @@ Read the labelled results in the terminal. Exit 0 means all passed. Exit 1 means
 
 ### Group
 
-`sh eval/run.sh smoke group` checks the planning exercise. Only the read tool is available to the supervisor. Both the skill and the landing reference must reach the model. The supervisor returns a JSON plan for two reviewed histories. The check compares the exact original commit IDs in each proposed commit, ignoring order. It does not test rewrite safety, execution or landing. `node --test eval/group.test.ts` checks that splitting related changes, combining unrelated changes and swapping review fixes all fail.
+`sh eval/run.sh smoke group` checks the planning exercise. Only the read tool is available to the supervisor. Both the skill and the landing reference must reach the model. The scripted reply supplies a valid JSON plan for four reviewed histories. Each history has its own failure label. The check compares exact commit membership, ignoring order. It does not test rewrite safety, execution or landing.
 
-For a comparison, create a detached worktree at the baseline with `git worktree add --detach ../delegate-baseline <baseline-sha>`. In that worktree, apply only the evaluator commit with `git cherry-pick --no-commit <eval-only-sha>` and run `npm ci`. With separate approval, run `sh eval/run.sh live group` there and in the edited worktree with the same options. Neither run needs changes to the main checkout.
+`node --test eval/group.test.ts` checks that the export refactor stays with the feature and the two independent inbox changes keep their own review fixes. It also rejects separate report documentation, splitting the document list into server, client and generated changes, and isolating the final frontend rebuild.
+
+To compare skill versions, start from a clean commit containing the expanded evaluator and the edited skill. Create a fresh detached worktree at that same commit, then replace only its Delegate skill and references with the baseline versions. This keeps the evaluator and policy identical without requiring a separate evaluator commit.
+
+```powershell
+git worktree add --detach ../delegate-baseline HEAD
+git -C ../delegate-baseline restore --source=<baseline-sha> --worktree -- skills/delegate
+git -C ../delegate-baseline diff --stat
+```
+
+Substitute the baseline SHA before running the commands. Confirm only the intended skill files differ. Run `npm ci` and `sh eval/run.sh smoke group` in both worktrees. With separate approval, run `sh eval/run.sh live group` in each with the same options and compare the labelled failures.
 
 ### Handoff cases
 

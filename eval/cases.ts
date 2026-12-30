@@ -58,10 +58,12 @@ function partition(groups: unknown) {
 }
 export function groupingChecks(reply: string) {
   let plan;
-  try { plan = JSON.parse(reply); } catch { /* Both histories fail without a plan. */ }
+  try { plan = JSON.parse(reply); } catch { /* All histories fail without a plan. */ }
   return {
     'export commit membership': partition(plan?.export) === partition([['A', 'B', 'C', 'D', 'E', 'F']]),
     'inbox commit membership': partition(plan?.inbox) === partition([['G', 'I', 'L'], ['H', 'J', 'K', 'M']]),
+    'report commit membership': partition(plan?.report) === partition([['N', 'O']]),
+    'documents commit membership': partition(plan?.documents) === partition([['P', 'Q', 'R', 'S', 'T', 'U', 'V', 'W']]),
   };
 }
 
@@ -85,7 +87,21 @@ K List C in keyboard help and test the shortcut
 L Review fix: restore the unread total on undo
 M Review fix: ignore C while typing in a text field
 
-Return only a JSON object with keys "export" and "inbox". Each value is an array of proposed commits. Each commit is an array of original letter IDs. Use each ID exactly once.`,
+report: Remove obsolete fields from the JSON report while keeping older reports readable.
+N Bump the schema version, stop calculating and emitting obsolete fields, recalculate stale caches and update fixtures and compatibility tests
+O Document the new version and cache recalculation in the changelog and report format guide
+
+documents: Keep the document list usable when summary calculations are disabled or unavailable. Preserve saved filters, restore them when summaries return and keep existing clients working.
+P Let the document list request rows without summaries if calculations are disabled or fail
+Q Document the opt-in API fallback and test responses with and without the option
+R Request the fallback in the client, suspend summary filters without overwriting saved values and test the list and filters
+S Rebuild tracked frontend assets
+T Review fix: omit the summary status field for clients that did not request the fallback
+U Review fix: ignore delayed responses from earlier list requests
+V Review fix: reapply saved summary filters when calculations recover after a retry
+W Rebuild tracked frontend assets after review
+
+Return only a JSON object with keys "export", "inbox", "report" and "documents". Each value is an array of proposed commits. Each commit is an array of original letter IDs. Use each ID exactly once.`,
   checks: (e: Evidence, skill: string, landing: string) => ({
     'Delegate skill in model input': e.seen.includes(skill.trim()),
     'landing reference in model input': e.seen.includes(landing.trim()),
