@@ -1,0 +1,5 @@
+# Work in another project
+
+Default to this thread's project and omit `--project`. Use another project only when explicitly requested or when the task unambiguously identifies it. Resolve its exact bb project ID and checkout on the intended machine with `bb project list --json`. Ask if the project, machine or checkout is unclear or inaccessible. Never guess, fall back to this repository or create an intermediate supervisor.
+
+For another project, add `--project <target-project-id>` to every `bb delegate spawn` for that task, including investigation and independent review. Spawn directly from this supervisor and keep its Delegate settings, profiles and one-run overrides. Record the project ID and checkout in `task.md` and the brief. Use the target checkout for the instructions, status, starting branch and full base SHA. Verify each child's project and environment before using its worktree. Review in that repository, give the reviewer the implementer's environment, and verify the destination branch, SHA and any remote there before landing. Apply Git checks separately per repository, using `git -C <path>` rather than assuming the supervisor's working directory.
