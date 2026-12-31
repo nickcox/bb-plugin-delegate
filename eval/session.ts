@@ -67,7 +67,7 @@ process.on('exit', killShell);
 process.on('disconnect', stop);
 process.on('SIGINT', stop).on('SIGTERM', stop).on('SIGHUP', stop);
 try {
-  assert(process.connected && VERSION === '1.11.0' && (live ? !!process.env.ACCOUNT : process.env.MODE === 'smoke'));
+  assert(process.connected && VERSION === '1.12.0' && (live ? !!process.env.ACCOUNT : process.env.MODE === 'smoke'));
   fixture('base');
   const skill = readFileSync(skillPath, 'utf8');
   const landing = grouping ? readFileSync(landingPath, 'utf8') : '';
