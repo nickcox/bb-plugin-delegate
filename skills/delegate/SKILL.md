@@ -82,7 +82,7 @@ Default to this thread’s project and omit `--project`. If another project is r
 3. With `split=auto`, divide clearly separate parts into tasks. With `split=off`, keep one task. For multiple tasks (including `next`), read [Parallel work](references/parallel.md) before scheduling, starting or landing them.
 4. Briefly tell the user the source, task summary, kind, tasks, acceptance criteria, settings and `task.md` path. Continue without waiting unless a stop condition applies.
 
-Record the base branch and full SHA before spawning. Use `refs/heads/<branch>` for a verified local branch; a bare name can select `origin`. Verify each new worktree’s starting commit. Record the intended destination separately and ask if unclear. Never exceed `parallel` running children, including investigators and reviewers.
+Before spawning, separately record base and destination branches and full SHAs (live remote for PRs). Ask if unclear. Spawn from verified local branches using `refs/heads/<branch>` (bare names can select `origin`). Verify each worktree’s starting commit. Never exceed `parallel` running children, including investigators and reviewers.
 
 ## 2. Brief and spawn
 
@@ -97,7 +97,7 @@ Write each brief to `$BB_THREAD_STORAGE/delegate/<task>/brief.md`. The child can
 For an implementation, also:
 
 - **Checks** – the commands to run before finishing. If the fix follows a bug investigation, turn the reproduction into a regression test.
-- **Git** – give the expected starting SHA and require the child to check HEAD and confirm a clean worktree before editing. Stop on a mismatch or unexpected changes. Commit on the worktree's branch; do not push, merge, rebase onto other branches or touch the base branch. Make fixes in new commits rather than amending, so each pass can be reviewed on its own.
+- **Git** – give the starting SHA. Require matching HEAD and a clean worktree before editing. Stop on unexpected changes. Commit only on the task branch, fixes in new commits. Never push, merge or touch the base branch. Rebase only on explicit supervisor instruction.
 - **Final reply** – a summary of the change, the commits made, each check run and its result, any deviation from the brief, and any open questions.
 
 Before spawning, check HEAD and `git status --short --untracked-files=all`. Never copy sensitive diffs or file contents into records, briefs or reports. New worktrees see only committed history. Investigate uncommitted work in the environment containing those changes. If implementation depends on uncommitted changes, stop and ask the user to commit them or confirm starting without them.
@@ -123,9 +123,11 @@ For delegated children, this overrides bb’s general advice to wait rather than
 
 When a child finishes and submits work for review, record the in-review status for tracked work if writes are allowed. Review its work yourself. Do not accept the report on trust.
 
-For an implementation:
+Before every implementation review (including independent and repeat reviews), even `land=none`, compare the intended destination tip (live remote for PRs) with its recorded SHA. If changed or unverifiable, follow [destination changes](references/landing.md#destination-changes).
 
-1. Get the worktree path with `bb environment show <environmentId> --json`. Record the branch and full HEAD SHA (`git -C <path> rev-parse HEAD`). Read `git -C <path> diff <base-sha>...<reviewed-sha>` or `bb git diff <environmentId> --target branch_committed --merge-base-branch <base-sha>` with HEAD at that SHA. Include the full proposed change against the intended destination if it differs.
+For implementations:
+
+1. Locate the worktree with `bb environment show <environmentId> --json`. Record the branch and full HEAD SHA. Read `git -C <path> diff <base-sha>...<reviewed-sha>` or `bb git diff <environmentId> --target branch_committed --merge-base-branch <base-sha>` with HEAD at that SHA. Include the full proposed change against the intended destination if it differs.
 2. Run the checks yourself in the worktree and read the results.
 3. Confirm that:
    - every acceptance criterion is met, with evidence from the agreed checks, including tests for behaviour changes
@@ -180,7 +182,7 @@ For an accepted investigation, skip landing regardless of `land`. No accepted SH
 
 Keep review fixes in separate commits through all required reviews. Record the full reviewed SHA. For `land=none`, ignore `commitHistory`, record the reviewed SHA as accepted and leave the branch and worktree unchanged.
 
-For `ff` or `pr`, read [history and landing](references/landing.md) before applying history policy, accepting, starting dependent work or landing, including retries. Only rewrite verified unpublished task commits after reviews. Use only the verified accepted SHA. Stop landing on changed tips. Never force-push. An open PR is not landed.
+For `ff` or `pr`, read [history and landing](references/landing.md) before applying history policy, accepting, starting dependent work or landing, including retries. Apply `commitHistory` only after reviews. Use only the verified accepted SHA. Stop landing on changed tips. Never force-push. An open PR is not landed.
 
 ### Task completion
 
